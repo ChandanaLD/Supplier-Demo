@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import PageLayout from '../layouts/PageLayout.jsx'
+import ValueHelpDialog from '../components/ValueHelpDialog.jsx'
 import {
   goodsReceiptApi,
   authConfig,
@@ -32,7 +33,9 @@ function AsnLookupDialog({ initialValue = '', canClose, onLoaded, onCancel, onEr
   const [value, setValue] = useState(initialValue)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const inputRef = useRef(null)
+  const loadAsns = useCallback(() => goodsReceiptApi.searchAsnsForGr(), [])
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -52,8 +55,8 @@ function AsnLookupDialog({ initialValue = '', canClose, onLoaded, onCancel, onEr
     } catch (err) {
       setLoading(false)
       const msg = err.message || 'Could not load the ASN.'
-      // Format mistakes stay inline; business errors (e.g. GR already done) come as a popup
-      if (/must|Please enter/i.test(msg)) setError(msg)
+      // Format mistakes and unknown numbers stay inline; business errors (e.g. GR already done) come as a popup
+      if (/must|Please enter|does not exist/i.test(msg)) setError(msg)
       else onError(msg)
     }
   }
@@ -100,15 +103,30 @@ function AsnLookupDialog({ initialValue = '', canClose, onLoaded, onCancel, onEr
                 setValue(e.target.value)
                 setError('')
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'F4') {
+                  e.preventDefault()
+                  setHelpOpen(true)
+                }
+              }}
               className={`w-full h-10 pl-3 pr-9 text-[14px] font-semibold tracking-wide border rounded-lg bg-white placeholder:italic placeholder:font-normal placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 transition-all ${
                 error
                   ? 'border-[#cc1c14] focus:ring-[#cc1c14]/15'
                   : 'border-[#d9d9d9] focus:border-[#0a6ed1] focus:ring-[#0a6ed1]/15'
               }`}
             />
-            <Search size={15} className="absolute right-3 text-[#94a3b8]" />
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              disabled={loading}
+              aria-label="Value help"
+              title="Value help (F4)"
+              className="absolute right-1.5 w-7 h-7 flex items-center justify-center rounded-md text-[#64748b] hover:text-[#0a6ed1] hover:bg-[#eff6ff] transition-colors cursor-pointer"
+            >
+              <Search size={15} />
+            </button>
           </div>
-          <p className="text-[11px] text-[#6a6d70] mt-1.5">Format: ASNNumber/Year, e.g. 2600000265/2026</p>
+          <p className="text-[11px] text-[#6a6d70] mt-1.5">Format: ASNNumber/Year, e.g. 2600000265/2026. Press F4 for value help.</p>
 
           {error && (
             <div className="mt-3 flex items-start gap-2 px-3 py-2 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-[12.5px] text-[#cc1c14]">
@@ -138,6 +156,25 @@ function AsnLookupDialog({ initialValue = '', canClose, onLoaded, onCancel, onEr
           </div>
         </form>
       </div>
+
+      {helpOpen && (
+        <ValueHelpDialog
+          title="Select ASN Number"
+          columns={[
+            { key: 'id', label: 'ASN Number' },
+            { key: 'tracking', label: 'Tracking Number' },
+            { key: 'purchaseOrder', label: 'Purchase Order' },
+            { key: 'invoice', label: 'Invoice No' },
+          ]}
+          load={loadAsns}
+          onSelect={(row) => {
+            setHelpOpen(false)
+            setValue(row.id)
+            submit(row.id)
+          }}
+          onClose={() => setHelpOpen(false)}
+        />
+      )}
     </div>
   )
 }
@@ -229,7 +266,7 @@ function ConfirmPostDialog({ asn, receipt, loading, onConfirm, onCancel }) {
             <span>
               {short ? (
                 <>
-                  <span className="font-semibold">Short GRN, do you want to continue?</span> The short supply quantity stays open on the ASN.
+                  <span className="font-semibold">Short GRN, do you want to continue?</span> Only one goods receipt is posted per ASN. The short quantity becomes available again for ASN creation in Purchase Order / Schedule Release.
                 </>
               ) : (
                 <span className="font-semibold">Post Goods Receipt?</span>
@@ -277,7 +314,7 @@ function Field({ label, value, danger = false }) {
 // ═══════════════════════════════════════════════════════════════
 // RESULT DIALOG (Success / Error)
 // ═══════════════════════════════════════════════════════════════
-function ResultDialog({ type, title, message, onClose }) {
+function ResultDialog({ type, title, message, onClose, onRetry, retrying = false }) {
   const ok = type === 'success'
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
@@ -295,15 +332,31 @@ function ResultDialog({ type, title, message, onClose }) {
         <p className="text-[13.5px] text-[#475569] leading-relaxed mb-6 break-words">
           {message}
         </p>
+        {onRetry && (
+          <button
+            type="button"
+            disabled={retrying}
+            onClick={onRetry}
+            className="w-full h-10 mb-2.5 flex items-center justify-center gap-2 text-[13.5px] font-semibold text-white bg-[#0a6ed1] hover:bg-[#085caf] rounded-lg shadow-sm transition-all cursor-pointer disabled:opacity-60"
+          >
+            {retrying && <RefreshCw size={14} className="animate-spin" />}
+            {retrying ? 'Saving…' : 'Retry saving'}
+          </button>
+        )}
         <button
           type="button"
           autoFocus
+          disabled={retrying}
           onClick={onClose}
-          className={`w-full h-10 text-[13.5px] font-semibold text-white rounded-lg shadow-sm transition-all cursor-pointer ${
-            ok ? 'bg-[#107e3e] hover:bg-[#0d6632]' : 'bg-[#0a6ed1] hover:bg-[#085caf]'
+          className={`w-full h-10 text-[13.5px] font-semibold rounded-lg shadow-sm transition-all cursor-pointer disabled:opacity-60 ${
+            ok
+              ? 'text-white bg-[#107e3e] hover:bg-[#0d6632]'
+              : onRetry
+                ? 'text-[#475569] bg-[#f1f5f9] hover:bg-[#e2e8f0]'
+                : 'text-white bg-[#0a6ed1] hover:bg-[#085caf]'
           }`}
         >
-          OK
+          {onRetry ? 'Close' : 'OK'}
         </button>
       </div>
     </div>
@@ -318,12 +371,13 @@ export default function GoodsReceipt() {
 
   authConfig.loginId = loginId
   authConfig.loginType = loginType
+  authConfig.userName = user?.name || ''
 
   const [asn, setAsn] = useState(null)
   const [lines, setLines] = useState([]) // editable item rows
   const [recipient, setRecipient] = useState('')
   const [storageLocs, setStorageLocs] = useState([])
-  const [posted, setPosted] = useState(null) // { matDoc, matDocYear, grStatus }
+  const [posted, setPosted] = useState(null) // { grNumber, grYear, grStatus, message }
 
   const [lookupOpen, setLookupOpen] = useState(true)
   // Phones and short (landscape) screens: start with the header details collapsed
@@ -332,7 +386,8 @@ export default function GoodsReceipt() {
 
   const [confirmReceipt, setConfirmReceipt] = useState(null) // result of validateReceipt
   const [posting, setPosting] = useState(false)
-  const [result, setResult] = useState(null) // { type, title, message }
+  const [result, setResult] = useState(null) // { type, title, message, retryErr? }
+  const [retrying, setRetrying] = useState(false)
 
   // Storage locations of the plant for the S.Loc. value help
   useEffect(() => {
@@ -396,10 +451,37 @@ export default function GoodsReceipt() {
     } catch (err) {
       console.error('[GoodsReceipt.post]', err)
       setConfirmReceipt(null)
-      setResult({ type: 'error', title: 'Error', message: err.message || 'Something went wrong. Please try again.' })
+      // GR posted in SAP but the table update failed: lock the screen, offer "Retry saving"
+      if (err.done) setPosted(err.done)
+      setResult({
+        type: 'error',
+        title: 'Error',
+        message: err.message || 'Something went wrong. Please try again.',
+        retryErr: err.pending ? err : null,
+      })
     } finally {
       setPosting(false)
     }
+  }
+
+  const handleRetrySave = async () => {
+    if (!result?.retryErr || retrying) return
+    setRetrying(true)
+    try {
+      const res = await goodsReceiptApi.retryPending(result.retryErr, asn)
+      setResult({ type: 'success', title: 'Goods Receipt Completed!', message: res?.message || 'Saved successfully.' })
+    } catch (err) {
+      setResult((r) => ({ ...r, message: err.message, retryErr: err.pending ? err : r.retryErr }))
+    } finally {
+      setRetrying(false)
+    }
+  }
+
+  // Back: from a loaded ASN to the ASN popup (next ASN); with none loaded → portal
+  const handleBack = () => {
+    setAsn(null)
+    setPosted(null)
+    setLookupOpen(true)
   }
 
   const a = asn
@@ -426,6 +508,7 @@ export default function GoodsReceipt() {
       supplierName={a?.supplierName || ''}
       supplierLocation={a?.supplierLocation || ''}
       headerActions={headerActions}
+      onBack={a ? handleBack : undefined}
     >
       <div className="bg-[#f3f6fb] flex-1 flex flex-col h-full min-h-0 overflow-hidden font-sans">
         {a ? (
@@ -770,6 +853,8 @@ export default function GoodsReceipt() {
             type={result.type}
             title={result.title}
             message={result.message}
+            onRetry={result.retryErr ? handleRetrySave : undefined}
+            retrying={retrying}
             onClose={() => setResult(null)}
           />
         )}

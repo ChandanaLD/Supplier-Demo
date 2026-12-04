@@ -1,57 +1,42 @@
-import { USE_MOCK } from '../config/app.js'
-import {
-  TRACKING_HEAD as MOCK_TRACKING_HEAD,
-  TRACKING_ASN as MOCK_TRACKING_ASN,
-  ASN_HEAD as MOCK_ASN_HEAD,
-  ASN_ITEM as MOCK_ASN_ITEM,
-  NUMBER_RANGES as MOCK_NUMBER_RANGES,
-} from '../data/mockData.js'
-
 // ═══════════════════════════════════════════════════════════════
-// SERVICE MAP
+// SERVICE MAP (live SAP only, no mock data: backend request, 3 Dec 2026)
 // ───────────────────────────────────────────────────────────────
 // Gate In / Gate Out works on the TRACKING NUMBER (Goods Receipt works on the ASN number).
+// Same pattern as the other apps: ZHTTP handler creates the SAP document and returns its
+// number(s), then WE write the Z-tables with OData (team decision B6).
 //
 //   Load tracking   GET  ZSB_TRACKING / ZP_TRACKING_HEAD?$filter=TrackingId eq 'N'
 //                   GET  ZSB_TRACKING / ZP_TRACKING_ASN?$filter=TrackingId eq 'N'
 //                   GET  ZSB_PURCAHSE / ZP_PUR_ASN_HEAD?$filter=Asnnumber eq 'A' or …
 //                   GET  ZSB_PURCAHSE / ZP_PUR_ASN_ITEM?$filter=Asnnumber eq 'A' or …
-//   Gate Reporting  MERGE ZP_TRACKING_HEAD('N')  { Status: 'Gate Reported', GateReportedOn/At }
-//                   → status change only, no SAP document
-//   Gate In         POST ZHTTP_GATE_ENTRY  { Type: 'GI', head, asn[] }
-//                   → returns gate entry number + material document (movement type 103)
-//                   MERGE ZP_TRACKING_HEAD('N')  { Status: 'Gate Entry', GateEntryNo, MatDoc103, … }
-//                   MERGE ZP_PUR_ASN_HEAD(…)     { Trackingflag: 'X', Ibdnumber, Gateentryno, Matdoc103 }
-//   (Goods Receipt, movement type 105, is done in the separate Goods Receipt app.)
-//   Gate Out        MERGE ZP_TRACKING_HEAD('N')  { Status: 'Completed', GateOutFlag: 'X', GateOutOn/At }
-//                   → status change only (allowed after full or partial GRN)
+//   F4              GET  ZSB_TRACKING / ZP_TRACKING_HEAD (shipped, not cancelled, no Gate Out)
+//   Gate Reporting  MERGE ZP_TRACKING_HEAD('N')  { Gatereporting: 'X', Status: 'Gate Reported' }
+//   Gate In         POST ZHTTP_GATEIN { head, asn[] } → gate entry no. + material document no./year
+//                   MERGE ZP_TRACKING_HEAD('N')  { Gateentry: 'X', Status: 'Reached Plant',
+//                                                  Gateentrynumber, Goodsmovementnumber, Goodsmovementyear }
+//   Gate Out        MERGE ZP_TRACKING_HEAD('N')  { Gateout: 'X', Status: 'Completed' }
 //
-// The Gate Entry services are NOT available yet. Until then the app runs on
-// src/data/mockData.js (USE_MOCK / VITE_USE_MOCK). The entity, handler and field
-// names of the gate fields below are placeholders: once the services arrive,
-// adjust the constants + the raw field names in mapTrackingHead / mapAsnHead /
-// mapAsnItem and the payloads in liveApi. The page does not need to change.
+// No sap-client in any URL: the Supplier-Portal destination decides the client (B2).
 // ═══════════════════════════════════════════════════════════════
 
 const TRACKING_SRV = '/sap/opu/odata/sap/ZSB_TRACKING'
 const ASN_SRV = '/sap/opu/odata/sap/ZSB_PURCAHSE'
-const HTTP_GATE_ENTRY_SRV = '/sap/bc/http/sap/ZHTTP_GATE_ENTRY?sap-client=080'
+const HTTP_GATEIN_SRV = '/sap/bc/http/sap/ZHTTP_GATEIN'
+
+const SESSION_EXPIRED = 'Your SAP session has expired. Please reload the page to sign in again.'
 
 export const authConfig = { loginId: '', loginType: '' }
 
-// Status texts written to ZP_TRACKING_HEAD-Status
+// Status texts written to ZP_TRACKING_HEAD-Status (confirmed by backend, B15)
 export const STATUS = {
   YET_TO_SHIP: 'Yet to Ship',
   IN_TRANSIT: 'In Transit',
   GATE_REPORTED: 'Gate Reported',
-  GATE_ENTRY: 'Gate Entry',
-  PARTIALLY_RECEIVED: 'Partially Received',
+  REACHED_PLANT: 'Reached Plant',
   GOODS_RECEIVED: 'Goods Received',
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
 }
-
-export const MOVEMENT_TYPE_GATE_IN = '103'
 
 // ═══════════════════════════════════════════════════════════════
 // HELPERS
@@ -60,7 +45,6 @@ const str = (v) => String(v ?? '').trim()
 const num = (v) => parseFloat(String(v ?? '0').replace(/,/g, '').trim()) || 0
 const isFlag = (v) => ['X', 'Y', 'YES', 'TRUE', '1'].includes(str(v).toUpperCase())
 const pad = (n, l = 2) => String(n).padStart(l, '0')
-const hasDate = (d) => !!str(d) && str(d) !== '00000000'
 
 const getHeaders = () => ({
   Accept: 'application/json',
@@ -97,31 +81,30 @@ export const fromSapDateDisplay = (sapDate) => {
   return `${months[m]} ${pad(d)}, ${y}`
 }
 
-const formatTimestamp = (sapDate, sapTime) => {
-  if (!hasDate(sapDate)) return null
-  const date = fromSapDateDisplay(sapDate)
-  const t = str(sapTime).replace(/:/g, '')
-  if (!t || t === '000000' || t.length < 4) return date
-  return `${date} · ${t.slice(0, 2)}:${t.slice(2, 4)}`
-}
-
-// Accepts "1000001293/2026", "1000001293 / 2026" or just "1000001293" (current year)
+// Accepts "1000001293/2026", "1000001293 / 2026" or just "1000001293" (year optional)
 export const parseTrackingInput = (input) => {
   const raw = str(input)
   if (!raw) return { error: 'Please enter a tracking number.' }
   const [noPart, yearPart] = raw.split('/').map((p) => str(p))
   const trackingNo = noPart.replace(/\s+/g, '')
-  const year = yearPart || String(new Date().getFullYear())
+  const year = yearPart || ''
   if (!/^\d{1,10}$/.test(trackingNo)) {
     return { error: 'Tracking number must be numeric (max 10 digits). Format: Number/Year, e.g. 1000001293/2026' }
   }
-  if (!/^\d{4}$/.test(year)) {
+  if (year && !/^\d{4}$/.test(year)) {
     return { error: 'Year must have 4 digits. Format: Number/Year, e.g. 1000001293/2026' }
   }
   return { trackingNo: trackingNo.padStart(10, '0'), year }
 }
 
 const sameNo = (a, b) => str(a).replace(/^0+/, '') === str(b).replace(/^0+/, '')
+
+// OData $filter / key literal: double single quotes
+const q = (v) => String(v ?? '').replace(/'/g, "''")
+const keyOf = (v) => encodeURIComponent(q(v))
+const sapFlag = (v) => (isFlag(v) ? 'X' : '')
+const fix = (v, d) => num(v).toFixed(d)
+
 
 // ═══════════════════════════════════════════════════════════════
 // STATUS → BADGE STYLE (same palette as Goods Movement)
@@ -141,6 +124,9 @@ export const getStatusBadgeStyle = (status) => {
   if (s.includes('reported')) {
     return { classes: 'bg-[#fff7ed] text-[#c2410c] border border-[#fed7aa]', text: 'text-[#c2410c]', color: 'orange' }
   }
+  if (s.includes('reached')) {
+    return { classes: 'bg-[#faf5ff] text-[#7e22ce] border border-[#e9d5ff]', text: 'text-[#7e22ce]', color: 'purple' }
+  }
   if (s.includes('received') || s.includes('completed') || s.includes('gate out')) {
     return { classes: 'bg-[#ecfdf5] text-[#107e3e] border border-[#a7f3d0]', text: 'text-[#107e3e]', color: 'green' }
   }
@@ -151,75 +137,82 @@ export const getStatusBadgeStyle = (status) => {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// WORKFLOW RULES (single source of truth for the action buttons)
+// WORKFLOW RULES (driven by the X flags on ZP_TRACKING_HEAD, status text is display only)
 // ═══════════════════════════════════════════════════════════════
-const statusIs = (t, ...list) => list.map((x) => x.toLowerCase()).includes(String(t?.status || '').toLowerCase())
+const isCancelled = (t) => !!t && (t.status.toLowerCase().includes('cancel'))
 
-export const canGateReport = (t) => !!t && statusIs(t, STATUS.IN_TRANSIT)
-export const canGateIn = (t) => !!t && statusIs(t, STATUS.GATE_REPORTED)
-export const isAwaitingGr = (t) => !!t && statusIs(t, STATUS.GATE_ENTRY)
-export const canGateOut = (t) => !!t && statusIs(t, STATUS.GOODS_RECEIVED, STATUS.PARTIALLY_RECEIVED)
-export const isGateCompleted = (t) => !!t && (statusIs(t, STATUS.COMPLETED) || t.gateOutFlag)
+export const canGateReport = (t) => !!t && !isCancelled(t) && t.shipped && !t.flags.gateReporting
+export const canGateIn = (t) => !!t && !isCancelled(t) && t.flags.gateReporting && !t.flags.gateEntry
+export const isAwaitingGr = (t) => !!t && t.flags.gateEntry && !t.flags.goodsReceived
+export const canGateOut = (t) => !!t && t.flags.goodsReceived && !t.flags.gateOut
+export const isGateCompleted = (t) => !!t && t.flags.gateOut
 
 // ═══════════════════════════════════════════════════════════════
-// MAPPERS (raw SAP → UI). Used for mock and live data alike.
+// MAPPERS (raw SAP → UI)
 // ═══════════════════════════════════════════════════════════════
-const buildTimeline = (h) => {
-  const status = str(h.Status).toLowerCase()
-  const after = (...keys) => keys.some((k) => status.includes(k))
+const flagsOf = (h) => ({
+  gateReporting: isFlag(h.Gatereporting),
+  gateEntry: isFlag(h.Gateentry),
+  goodsReceived: isFlag(h.Goodsreceived),
+  gateOut: isFlag(h.Gateout),
+})
 
-  const shipped = hasDate(h.ShippedOn) || after('transit', 'reported', 'gate', 'received', 'completed')
-  const reported = hasDate(h.GateReportedOn) || after('reported', 'gate entry', 'received', 'completed')
-  const gateIn = hasDate(h.GateInOn) || !!str(h.GateEntryNo) || after('gate entry', 'received', 'completed')
-  const received = hasDate(h.GrOn) || after('received', 'completed')
-  const gateOut = hasDate(h.GateOutOn) || isFlag(h.GateOutFlag) || after('completed')
-
+// Timeline from the flags; status text / IBD only for the "shipped" step (it has no flag)
+const buildTimeline = (h, f) => {
+  const s = str(h.Status).toLowerCase()
+  const shipped = !!str(h.IBDnumber) || s.includes('transit') || s.includes('shipped') || f.gateReporting
   return [
-    { key: 'created', label: 'Created', completed: true, timestamp: formatTimestamp(h.CreatedAt, h.CreatedTime) },
-    { key: 'shipped', label: 'Shipped', completed: shipped, timestamp: formatTimestamp(h.ShippedOn, h.ShippedAt) },
-    { key: 'gate_reporting', label: 'Gate Reporting', completed: reported, timestamp: formatTimestamp(h.GateReportedOn, h.GateReportedAt) },
-    { key: 'gate_entry_in', label: 'Gate Entry (IN)', completed: gateIn, timestamp: formatTimestamp(h.GateInOn, h.GateInAt) },
-    {
-      key: 'goods_received',
-      label: status.includes('partially') ? 'Goods Received (Partial)' : 'Goods Received',
-      completed: received,
-      timestamp: formatTimestamp(h.GrOn, h.GrAt),
-    },
-    { key: 'gate_entry_out', label: 'Gate Entry (Out)', completed: gateOut, timestamp: formatTimestamp(h.GateOutOn, h.GateOutAt) },
+    { key: 'created', label: 'Created', completed: true, timestamp: fromSapDateDisplay(h.CreatedAt) || null },
+    { key: 'shipped', label: 'Shipped', completed: shipped, timestamp: null },
+    { key: 'gate_reporting', label: 'Gate Reporting', completed: f.gateReporting, timestamp: null },
+    { key: 'gate_entry_in', label: 'Gate Entry (IN)', completed: f.gateEntry, timestamp: null },
+    { key: 'goods_received', label: 'Goods Received', completed: f.goodsReceived, timestamp: null },
+    { key: 'gate_entry_out', label: 'Gate Entry (Out)', completed: f.gateOut, timestamp: null },
   ]
 }
 
 const mapAsnItem = (raw) => ({
   asnNum: str(raw.Asnnumber),
   item: str(raw.Asnitem),
+  poItem: str(raw.Poitem),
   material: str(raw.Material),
   materialDesc: str(raw.Materialname),
   quantity: num(raw.Asnavlqty),
-  unit: str(raw.Unit) || 'NOS',
+  unit: str(raw.Unit),
   netPrice: num(raw.Netprice),
   currency: str(raw.Currency) || 'INR',
   hsnCode: str(raw.Hsncode || raw.CommodityCode),
+  storageLoc: str(raw.Storageloc),
   value: num(raw.Asnavlqty) * num(raw.Netprice),
 })
 
-const mapAsnHead = (raw, items, trackingHead) => ({
-  asnId: `${str(raw.Asnnumber)}/${str(raw.Asnyear) || str(trackingHead.Year)}`,
-  asnNum: str(raw.Asnnumber),
-  asnYear: str(raw.Asnyear) || str(trackingHead.Year),
-  purchaseOrder: str(raw.Purchaseorder),
-  totalLineItems: items.length,
-  ibdNumber: str(raw.Ibdnumber) || str(trackingHead.IBDnumber),
-  gateEntryNo: str(raw.Gateentryno),
-  doc103Number: str(raw.Matdoc103),
-  doc103Year: str(raw.Matdocyear),
-  trackingFlag: isFlag(raw.Trackingflag),
-  plant: str(raw.Plant) || str(trackingHead.Plant),
-  invoiceNumber: str(raw.Invoice),
-  invoiceAmount: num(raw.Invoiceamount),
-  invoiceDate: fromSapDateDisplay(raw.Invoicedate),
-  shift: str(raw.Shift),
-  items,
-})
+// ASN year: no year is stored anywhere yet (B4). Empty until the backend adds Asnyear;
+// never guessed from the current date.
+const asnYearOf = (raw, link) => str(link?.Asnyear || raw?.Asnyear)
+const asnIdOf = (no, year) => (year ? `${no}/${year}` : no)
+
+const mapAsnHead = (raw, items, head, link) => {
+  const asnNum = str(raw.Asnnumber || link?.AsnNo)
+  const asnYear = asnYearOf(raw, link)
+  return {
+    asnId: asnIdOf(asnNum, asnYear),
+    asnNum,
+    asnYear,
+    purchaseOrder: str(raw.Purchaseorder),
+    totalLineItems: items.length,
+    ibdNumber: str(head.IBDnumber),
+    docNumber: str(head.Goodsmovementnumber),
+    plant: str(raw.Plant),
+    invoiceNumber: str(raw.Invoice),
+    invoiceAmount: num(raw.Invoiceamount),
+    invoiceDate: fromSapDateDisplay(raw.Invoicedate),
+    asnAmount: num(link?.Asnamount),
+    grNumber: str(link?.Goodsreceiptnumber),
+    grYear: str(link?.Goodsreceiptyear),
+    shift: '', // no backend field (B11)
+    items,
+  }
+}
 
 // ASN details summary: material, total quantity, net price per unit, HSN code
 const buildSummary = (asns) => {
@@ -237,26 +230,29 @@ const buildSummary = (asns) => {
   return [...map.values()]
 }
 
-const mapTrackingHead = (h, asns) => {
+const mapTrackingHead = (h, asns, links) => {
   const trackingNo = str(h.TrackingId)
-  const year = str(h.Year) || String(new Date().getFullYear())
-  const status = str(h.Status) || STATUS.IN_TRANSIT
+  const year = str(h.Trackingyear)
+  const status = str(h.Status)
+  const flags = flagsOf(h)
+  const timeline = buildTimeline(h, flags)
   return {
-    id: `${trackingNo}/${year}`,
+    id: year ? `${trackingNo}/${year}` : trackingNo,
     trackingNo,
     year,
     status,
     statusColor: getStatusBadgeStyle(status).color,
+    flags,
+    shipped: timeline[1].completed,
     companyCode: str(h.CompanyCode),
     supplier: str(h.Supplier),
     supplierName: str(h.SupplierName),
     supplierLocation: str(h.SupplierLocation),
     vendor: [str(h.Supplier), str(h.SupplierName)].filter(Boolean).join(', '),
-    plant: str(h.Plant),
     transporter: str(h.TransporterName),
     driverName: str(h.DriverName),
     contact: str(h.ContactNumber),
-    transportMode: str(h.TransportMode) || 'By Road',
+    transportMode: str(h.TransportMode),
     vehicleRegNo: str(h.VehicleRegNo),
     date: fromSapDateDisplay(h.CreatedAt),
     ewayBillNo: str(h.EwayBillNo),
@@ -264,14 +260,13 @@ const mapTrackingHead = (h, asns) => {
     pollutionCertApplicable: isFlag(h.PollutionCertFlag) ? 'Yes' : 'No',
     safetyEquipments: isFlag(h.SafetyEquipmentFlag) ? 'Yes' : 'No',
     safetyGuardForMaterial: isFlag(h.SafetyGuardFlag) ? 'Yes' : 'No',
-    consignmentWarehouse: str(h.ConsignmentWarehouse),
-    totalAsnAmount: num(h.TotalAsnAmount) || asns.reduce((s, a) => s + a.invoiceAmount, 0),
+    consignmentWarehouse: '', // not in ZP_TRACKING_HEAD; left unmapped until discussed (meeting)
+    totalAsnAmount: links.reduce((s, l) => s + num(l.Asnamount), 0),
     ibdNumber: str(h.IBDnumber),
-    gateEntryNo: str(h.GateEntryNo),
-    doc103Number: str(h.MatDoc103),
-    doc103Year: str(h.MatDocYear),
-    gateOutFlag: isFlag(h.GateOutFlag),
-    timeline: buildTimeline(h),
+    gateEntryNo: str(h.Gateentrynumber),
+    docNumber: str(h.Goodsmovementnumber),
+    docYear: str(h.Goodsmovementyear),
+    timeline,
     asns,
     summaryItems: buildSummary(asns),
   }
@@ -279,11 +274,10 @@ const mapTrackingHead = (h, asns) => {
 
 // Business checks before a tracking can be worked on at the gate
 const assertUsableAtGate = (t) => {
-  const s = t.status.toLowerCase()
-  if (s.includes('cancel')) {
+  if (isCancelled(t)) {
     throw new Error(`Tracking number ${t.id} is cancelled. Gate entry is not possible.`)
   }
-  if (s.includes('yet to ship') || !t.timeline.find((x) => x.key === 'shipped')?.completed) {
+  if (!t.shipped) {
     throw new Error(`Shipment for tracking number ${t.id} has not been started yet. Gate entry is possible only after the supplier starts the shipment.`)
   }
   if (!t.asns.length) {
@@ -292,161 +286,7 @@ const assertUsableAtGate = (t) => {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// MOCK BACKEND (in-memory, kept in sessionStorage so a page refresh
-// does not lose the demo state)
-// ═══════════════════════════════════════════════════════════════
-const MOCK_STORE_KEY = 'gig.mockStore.v1'
-const mockDelay = (ms = 600) => new Promise((r) => setTimeout(r, ms))
-
-const freshMockStore = () => JSON.parse(JSON.stringify({
-  head: MOCK_TRACKING_HEAD,
-  trackingAsn: MOCK_TRACKING_ASN,
-  asnHead: MOCK_ASN_HEAD,
-  asnItem: MOCK_ASN_ITEM,
-  numbers: MOCK_NUMBER_RANGES,
-}))
-
-let mockStore = null
-const getMockStore = () => {
-  if (mockStore) return mockStore
-  try {
-    const saved = sessionStorage.getItem(MOCK_STORE_KEY)
-    if (saved) mockStore = JSON.parse(saved)
-  } catch {
-    /* storage unavailable */
-  }
-  if (!mockStore) mockStore = freshMockStore()
-  return mockStore
-}
-const saveMockStore = () => {
-  try {
-    sessionStorage.setItem(MOCK_STORE_KEY, JSON.stringify(mockStore))
-  } catch {
-    /* ignore */
-  }
-}
-
-export const resetMockData = () => {
-  mockStore = freshMockStore()
-  saveMockStore()
-}
-
-// Quick picks for the lookup dialog in mock mode (current demo status of each tracking)
-export const getSampleTrackings = () =>
-  USE_MOCK
-    ? getMockStore().head
-      .filter((h) => ![STATUS.YET_TO_SHIP, STATUS.CANCELLED].includes(h.Status))
-      .map((h) => ({ id: `${h.TrackingId}/${h.Year}`, status: h.Status }))
-    : []
-
-const mockFindHead = (trackingNo, year) =>
-  getMockStore().head.find((h) => sameNo(h.TrackingId, trackingNo) && str(h.Year) === str(year))
-
-const mockLoad = (trackingNo, year) => {
-  const store = getMockStore()
-  const h = mockFindHead(trackingNo, year)
-  if (!h) return null
-  const asnNos = store.trackingAsn.filter((a) => sameNo(a.TrackingId, h.TrackingId)).map((a) => a.AsnNo)
-  const asns = asnNos
-    .map((no) => store.asnHead.find((a) => sameNo(a.Asnnumber, no)))
-    .filter(Boolean)
-    .map((a) => mapAsnHead(a, store.asnItem.filter((i) => sameNo(i.Asnnumber, a.Asnnumber)).map(mapAsnItem), h))
-  return mapTrackingHead(h, asns)
-}
-
-const mockApi = {
-  async getTracking(trackingNo, year) {
-    await mockDelay(500)
-    return mockLoad(trackingNo, year)
-  },
-
-  async getAsnItems(asnNum) {
-    await mockDelay(250)
-    return getMockStore().asnItem.filter((i) => sameNo(i.Asnnumber, asnNum)).map(mapAsnItem)
-  },
-
-  async gateReporting(t) {
-    await mockDelay(700)
-    const h = mockFindHead(t.trackingNo, t.year)
-    if (!h) throw new Error('Tracking not found.')
-    if (h.Status !== STATUS.IN_TRANSIT) throw new Error(`Gate reporting is not possible in status "${h.Status}".`)
-    const now = nowSap()
-    Object.assign(h, { Status: STATUS.GATE_REPORTED, GateReportedOn: now.date, GateReportedAt: now.time })
-    saveMockStore()
-    return { message: 'Gate reporting processed successfully' }
-  },
-
-  async gateIn(t) {
-    await mockDelay(1100)
-    const store = getMockStore()
-    const h = mockFindHead(t.trackingNo, t.year)
-    if (!h) throw new Error('Tracking not found.')
-    if (h.Status !== STATUS.GATE_REPORTED) throw new Error(`Gate In is not possible in status "${h.Status}". Do gate reporting first.`)
-
-    const gateEntryNo = String(store.numbers.gateEntryNo++)
-    const matDoc103 = String(store.numbers.matDoc103++)
-    const now = nowSap()
-    const matDocYear = now.date.slice(0, 4)
-
-    Object.assign(h, {
-      Status: STATUS.GATE_ENTRY,
-      GateInOn: now.date,
-      GateInAt: now.time,
-      GateEntryNo: gateEntryNo,
-      MatDoc103: matDoc103,
-      MatDocYear: matDocYear,
-    })
-    // Update the ASN header table: tracking flag, IBD, gate entry number, 103 document
-    for (const asn of t.asns) {
-      const a = store.asnHead.find((x) => sameNo(x.Asnnumber, asn.asnNum))
-      if (a) {
-        Object.assign(a, {
-          Trackingflag: 'X',
-          Trackingid: h.TrackingId,
-          Ibdnumber: a.Ibdnumber || h.IBDnumber,
-          Gateentryno: gateEntryNo,
-          Matdoc103: matDoc103,
-          Matdocyear: matDocYear,
-        })
-      }
-    }
-    saveMockStore()
-    return {
-      gateEntryNo,
-      matDoc103,
-      matDocYear,
-      message: `Gate In processed and gate entry number ${gateEntryNo} generated successfully for Reference document Number: ${matDoc103}.`,
-    }
-  },
-
-  async gateOut(t) {
-    await mockDelay(700)
-    const h = mockFindHead(t.trackingNo, t.year)
-    if (!h) throw new Error('Tracking not found.')
-    if (![STATUS.GOODS_RECEIVED, STATUS.PARTIALLY_RECEIVED].includes(h.Status)) {
-      throw new Error(`Gate Out is possible only after goods receipt. Current status: "${h.Status}".`)
-    }
-    const now = nowSap()
-    Object.assign(h, { Status: STATUS.COMPLETED, GateOutFlag: 'X', GateOutOn: now.date, GateOutAt: now.time })
-    saveMockStore()
-    return { message: 'Gate Out was processed successfully.' }
-  },
-
-  // DEMO ONLY: stands in for the separate Goods Receipt app (movement type 105)
-  // so the full gate flow can be shown on mock data.
-  async simulateGoodsReceipt(t, partial = false) {
-    await mockDelay(500)
-    const h = mockFindHead(t.trackingNo, t.year)
-    if (!h || h.Status !== STATUS.GATE_ENTRY) throw new Error('Goods receipt can be simulated only after Gate In.')
-    const now = nowSap()
-    Object.assign(h, { Status: partial ? STATUS.PARTIALLY_RECEIVED : STATUS.GOODS_RECEIVED, GrOn: now.date, GrAt: now.time })
-    saveMockStore()
-    return { message: partial ? 'Partial goods receipt simulated (demo).' : 'Goods receipt simulated (demo).' }
-  },
-}
-
-// ═══════════════════════════════════════════════════════════════
-// LIVE BACKEND (SAP via approuter → destination Supplier-Portal)
+// SAP CALLS (approuter → destination Supplier-Portal)
 // ═══════════════════════════════════════════════════════════════
 function extractSapError(responseText, method, status) {
   try {
@@ -471,6 +311,7 @@ async function odataGet(srv, path) {
     headers: getHeaders(),
     credentials: 'include',
   })
+  if ((res.headers.get('content-type') || '').includes('text/html')) throw new Error(SESSION_EXPIRED)
   if (!res.ok) {
     const t = await res.text().catch(() => '')
     throw new Error(extractSapError(t, 'GET', res.status))
@@ -515,37 +356,137 @@ async function odataMerge(srv, path, body) {
   return true
 }
 
+// Case-insensitive: the ZHTTP handlers return lowercase keys (same helper as PO's CreateAsnPost.js)
 const pick = (obj, ...keys) => {
+  if (!obj || typeof obj !== 'object') return ''
+  const lower = {}
+  for (const [k, v] of Object.entries(obj)) lower[k.toLowerCase()] = v
   for (const k of keys) {
-    const v = obj?.[k] ?? obj?.[k.toLowerCase()] ?? obj?.[k.toUpperCase()]
+    const v = lower[k.toLowerCase()]
     if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim()
   }
   return ''
 }
 
-const asnHeadKey = (a) =>
-  `ZP_PUR_ASN_HEAD(Invoice='${encodeURIComponent(a.Invoice)}',Companycode='${encodeURIComponent(a.Companycode)}',Suppliercode='${encodeURIComponent(a.Suppliercode)}',Asnnumber='${encodeURIComponent(a.Asnnumber)}')`
+// POST to a ZHTTP handler: same checks as PO's callAsnHttp. No CSRF needed.
+// Throws unless SAP answers STATUS / TYPE = S or SUCCESS.
+async function httpPost(url, payload, what) {
+  const send = (token) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { ...getHeaders(), 'Content-Type': 'application/json', ...(token ? { 'X-CSRF-Token': token } : {}) },
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    })
+  // Like PO's ZHTTP_ASN_CREATE we send no CSRF token. If SAP answers 403 "x-csrf-token: Required",
+  // the handler wants one: fetch it from ZSB_TRACKING (same system and user) and retry once.
+  // A 403 means SAP rejected the request before running the handler, so nothing was posted twice.
+  let res = await send()
+  if (res.status === 403 && /required/i.test(res.headers.get('x-csrf-token') || '')) {
+    res = await send(await fetchCsrfToken(TRACKING_SRV, true))
+  }
+  if (res.status === 403) {
+    const csrf = /required/i.test(res.headers.get('x-csrf-token') || '')
+    throw new Error(
+      csrf
+        ? `SAP rejected the ${what} request: CSRF token check failed on ZHTTP_GATEIN (HTTP 403). Nothing was posted.`
+        : `SAP refused the ${what} request (HTTP 403 Forbidden on ZHTTP_GATEIN). The service is probably not released for the user the portal signs in with. Nothing was posted.`
+    )
+  }
+  // HTML instead of JSON on 200/401 = approuter / IdP login page, i.e. the session expired
+  if ((res.ok || res.status === 401) && (res.headers.get('content-type') || '').includes('text/html')) throw new Error(SESSION_EXPIRED)
+  const text = await res.text().catch(() => '')
+  let json = {}
+  try { json = text ? JSON.parse(text) : {} } catch { json = { message: text } }
+  const body = json?.d || json
+  if (!res.ok) {
+    throw new Error(pick(body, 'MESSAGE') || extractSapError(text, 'POST', res.status))
+  }
+  const status = pick(body, 'STATUS', 'TYPE').toUpperCase()
+  if (!['S', 'SUCCESS'].includes(status)) {
+    throw new Error(pick(body, 'MESSAGE') || `${what} failed in SAP (status "${status || 'missing'}"). Nothing was saved.`)
+  }
+  return body
+}
 
-const liveApi = {
+// Full payload for ZHTTP_GATEIN (plan section 9.1). Dates YYYYMMDD, amounts/quantities fixed decimals.
+const buildGateInPayload = (t, now) => {
+  const h = t._rawHead
+  return {
+    head: {
+      TrackingId: t.trackingNo,
+      Trackingyear: t.year,
+      CompanyCode: str(h.CompanyCode),
+      IBDnumber: t.ibdNumber,
+      Supplier: str(h.Supplier),
+      SupplierName: str(h.SupplierName),
+      SupplierLocation: str(h.SupplierLocation),
+      TransportMode: str(h.TransportMode),
+      EwayBillNo: str(h.EwayBillNo),
+      EwayBillDate: toYmd(h.EwayBillDate),
+      TransporterName: str(h.TransporterName),
+      DriverName: str(h.DriverName),
+      ContactNumber: str(h.ContactNumber),
+      VehicleRegNo: str(h.VehicleRegNo),
+      PollutionCertFlag: sapFlag(h.PollutionCertFlag),
+      SafetyEquipmentFlag: sapFlag(h.SafetyEquipmentFlag),
+      SafetyGuardFlag: sapFlag(h.SafetyGuardFlag),
+      Gatereporting: 'X',
+      Gateentry: 'X',
+      Status: STATUS.REACHED_PLANT,
+      Totalasnamount: fix(t.totalAsnAmount, 2),
+      Postingdate: now.date,
+      Postingtime: now.time,
+      Createdby: authConfig.loginId,
+    },
+    asn: t.asns.map((a) => {
+      const raw = (t._rawAsnHeads || []).find((x) => sameNo(x.Asnnumber, a.asnNum)) || {}
+      return {
+        TrackingId: t.trackingNo,
+        AsnNo: a.asnNum,
+        Asnyear: a.asnYear,
+        Asnamount: fix(a.asnAmount, 2),
+        Invoice: str(raw.Invoice),
+        Invoicedate: toYmd(raw.Invoicedate),
+        Purchaseorder: str(raw.Purchaseorder),
+        Plant: str(raw.Plant),
+        Companycode: str(raw.Companycode),
+        Suppliercode: str(raw.Suppliercode),
+        items: a.items.map((i) => ({
+          Asnitem: i.item,
+          Poitem: i.poItem,
+          Material: i.material,
+          Materialname: i.materialDesc,
+          Asnqty: fix(i.quantity, 3),
+          Unit: i.unit,
+          Netprice: fix(i.netPrice, 2),
+          Storageloc: i.storageLoc,
+          Hsncode: i.hsnCode,
+        })),
+      }
+    }),
+  }
+}
+
+const headPath = (trackingNo) => `/ZP_TRACKING_HEAD('${keyOf(trackingNo)}')`
+
+const api = {
   async getTracking(trackingNo, year) {
-    const id = encodeURIComponent(trackingNo)
-    const [headData, asnLinkData] = await Promise.all([
+    const id = keyOf(trackingNo)
+    const [headData, linkData] = await Promise.all([
       odataGet(TRACKING_SRV, `/ZP_TRACKING_HEAD?$filter=TrackingId%20eq%20'${id}'`),
       odataGet(TRACKING_SRV, `/ZP_TRACKING_ASN?$filter=TrackingId%20eq%20'${id}'`),
     ])
-    const h = (headData.d?.results || []).find((r) => !str(r.Year) || str(r.Year) === str(year))
+    const heads = headData.d?.results || []
+    // Trackingyear is not a key: match it when both are filled; rows without a year still load
+    const h = heads.find((r) => !year || !str(r.Trackingyear) || str(r.Trackingyear) === str(year))
     if (!h) return null
-    const head = { Year: year, ...h }
 
-    const asnNos = (asnLinkData.d?.results || [])
-      .filter((a) => !isFlag(a.Iscancelled))
-      .map((a) => str(a.AsnNo))
-      .filter(Boolean)
-
+    const links = (linkData.d?.results || []).filter((l) => !isFlag(l.Iscancelled) && str(l.AsnNo))
     let asnHeads = []
     let asnItems = []
-    if (asnNos.length) {
-      const filter = encodeURIComponent(asnNos.map((a) => `Asnnumber eq '${a}'`).join(' or '))
+    if (links.length) {
+      const filter = encodeURIComponent(links.map((l) => `Asnnumber eq '${q(str(l.AsnNo))}'`).join(' or '))
       const [hRes, iRes] = await Promise.all([
         odataGet(ASN_SRV, `/ZP_PUR_ASN_HEAD?$filter=${filter}`),
         odataGet(ASN_SRV, `/ZP_PUR_ASN_ITEM?$filter=${filter}`),
@@ -554,160 +495,154 @@ const liveApi = {
       asnItems = (iRes.d?.results || []).filter((i) => !isFlag(i.Iscancel) && num(i.Asnavlqty) > 0)
     }
 
-    const asns = asnNos.map((no) => {
-      const raw = asnHeads.find((a) => sameNo(a.Asnnumber, no)) || { Asnnumber: no }
-      return mapAsnHead(raw, asnItems.filter((i) => sameNo(i.Asnnumber, no)).map(mapAsnItem), head)
+    const asns = links.map((l) => {
+      const raw = asnHeads.find((a) => sameNo(a.Asnnumber, l.AsnNo)) || { Asnnumber: str(l.AsnNo) }
+      const items = asnItems.filter((i) => sameNo(i.Asnnumber, l.AsnNo)).map(mapAsnItem)
+      return mapAsnHead(raw, items, h, l)
     })
-    const mapped = mapTrackingHead(head, asns)
+    const mapped = mapTrackingHead(h, asns, links)
+    mapped._rawHead = h
     mapped._rawAsnHeads = asnHeads
     return mapped
   },
 
+  /** F4 list: trackings the gate can work on (not yet shipped / cancelled / gated out are left out). */
+  async searchTrackings() {
+    const filter = "Status ne 'Yet to Ship' and Status ne 'Cancelled' and Gateout ne 'X'"
+    const select = 'TrackingId,Trackingyear,SupplierName,VehicleRegNo,Status,IBDnumber,Gateout'
+    const data = await odataGet(TRACKING_SRV,
+      `/ZP_TRACKING_HEAD?$select=${select}&$filter=${encodeURIComponent(filter)}`)
+    // Same conditions again in JS, in case a filter on a new field is ignored by the DPC
+    return (data.d?.results || [])
+      .filter((r) => !isFlag(r.Gateout) && !/yet to ship|cancel/i.test(str(r.Status)))
+      .map((r) => ({
+        id: str(r.Trackingyear) ? `${str(r.TrackingId)}/${str(r.Trackingyear)}` : str(r.TrackingId),
+        trackingNo: str(r.TrackingId),
+        vehicle: str(r.VehicleRegNo),
+        supplierName: str(r.SupplierName),
+        ibd: str(r.IBDnumber),
+        status: str(r.Status),
+      }))
+      .sort((a, b) => b.trackingNo.localeCompare(a.trackingNo))
+  },
+
   async getAsnItems(asnNum) {
-    const data = await odataGet(ASN_SRV, `/ZP_PUR_ASN_ITEM?$filter=Asnnumber%20eq%20'${encodeURIComponent(asnNum)}'`)
+    const data = await odataGet(ASN_SRV, `/ZP_PUR_ASN_ITEM?$filter=Asnnumber%20eq%20'${keyOf(asnNum)}'`)
     return (data.d?.results || []).map(mapAsnItem)
   },
 
   async gateReporting(t) {
-    const now = nowSap()
-    await odataMerge(TRACKING_SRV, `/ZP_TRACKING_HEAD('${encodeURIComponent(t.trackingNo)}')`, {
+    await odataMerge(TRACKING_SRV, headPath(t.trackingNo), {
+      Gatereporting: 'X',
       Status: STATUS.GATE_REPORTED,
-      GateReportedOn: now.date,
-      GateReportedAt: now.time,
+      LastChangedBy: authConfig.loginId,
     })
     return { message: 'Gate reporting processed successfully' }
   },
 
   async gateIn(t) {
-    const now = nowSap()
-    // 1. Gate entry number + MIGO 103 against the inbound delivery
-    const res = await fetch(HTTP_GATE_ENTRY_SRV, {
-      method: 'POST',
-      headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        Type: 'GI',
-        head: {
-          TrackingId: t.trackingNo,
-          Year: t.year,
-          IBDnumber: t.ibdNumber,
-          Bwart: MOVEMENT_TYPE_GATE_IN,
-          Postingdate: now.date,
-          VehicleRegNo: t.vehicleRegNo,
-        },
-        asn: t.asns.map((a) => ({
-          Asnnumber: a.asnNum,
-          Asnyear: a.asnYear,
-          Ibdnumber: a.ibdNumber || t.ibdNumber,
-          Invoice: a.invoiceNumber,
-        })),
-      }),
-    })
-    const text = await res.text().catch(() => '')
-    if (!res.ok) throw new Error(extractSapError(text, 'POST', res.status))
-    let json = {}
-    try { json = JSON.parse(text) } catch { /* plain text */ }
-    const status = pick(json, 'STATUS', 'Type').toUpperCase()
-    if (status && !['S', 'SUCCESS'].includes(status)) {
-      throw new Error(pick(json, 'MESSAGE') || 'Gate In failed in SAP.')
-    }
-    const gateEntryNo = pick(json, 'GATEENTRYNO', 'Gateentryno', 'Gno')
-    const matDoc103 = pick(json, 'MBLNR', 'Matdoc103', 'Mblnr103')
-    const matDocYear = pick(json, 'MJAHR', 'Matdocyear') || now.date.slice(0, 4)
-    if (!gateEntryNo || !matDoc103) {
-      throw new Error(pick(json, 'MESSAGE') || 'SAP did not return a gate entry number / 103 document.')
+    // 1. Full payload to ZHTTP_GATEIN: backend creates the gate entry number + reference material document
+    const body = await httpPost(HTTP_GATEIN_SRV, buildGateInPayload(t, nowSap()), 'Gate In')
+    const gateEntryNumber = pick(body, 'GATEENTRYNUMBER', 'Gateentrynumber')
+    const docNumber = pick(body, 'GOODSMOVEMENTNUMBER', 'Goodsmovementnumber')
+    const docYear = pick(body, 'GOODSMOVEMENTYEAR', 'Goodsmovementyear')
+    if (!gateEntryNumber || !docNumber) {
+      throw new Error(pick(body, 'MESSAGE') || 'SAP did not return a gate entry number / reference document number.')
     }
 
-    // 2. Tracking header status + numbers
-    await odataMerge(TRACKING_SRV, `/ZP_TRACKING_HEAD('${encodeURIComponent(t.trackingNo)}')`, {
-      Status: STATUS.GATE_ENTRY,
-      GateInOn: now.date,
-      GateInAt: now.time,
-      GateEntryNo: gateEntryNo,
-      MatDoc103: matDoc103,
-      MatDocYear: matDocYear,
-    })
-
-    // 3. ASN header table: tracking flag, IBD, gate entry number, 103 document
-    for (const raw of t._rawAsnHeads || []) {
-      await odataMerge(ASN_SRV, `/${asnHeadKey(raw)}`, {
-        Trackingflag: 'X',
-        Ibdnumber: str(raw.Ibdnumber) || t.ibdNumber,
-        Gateentryno: gateEntryNo,
-        Matdoc103: matDoc103,
-      })
+    // 2. We write the numbers to ZP_TRACKING_HEAD (B6). If this fails, SAP already has the documents:
+    //    keep the update so "Retry saving" repeats only this step (no second ZHTTP_GATEIN call).
+    const message = pick(body, 'MESSAGE') ||
+      `Gate In processed and gate entry number ${gateEntryNumber} generated successfully for Reference document Number: ${docNumber}.`
+    const pendingUpdate = {
+      trackingNo: t.trackingNo,
+      update: {
+        Gateentry: 'X',
+        Status: STATUS.REACHED_PLANT,
+        Gateentrynumber: gateEntryNumber,
+        Goodsmovementnumber: docNumber,
+        Goodsmovementyear: docYear,
+        LastChangedBy: authConfig.loginId,
+      },
+      message,
     }
-
-    return {
-      gateEntryNo,
-      matDoc103,
-      matDocYear,
-      message: pick(json, 'MESSAGE') ||
-        `Gate In processed and gate entry number ${gateEntryNo} generated successfully for Reference document Number: ${matDoc103}.`,
+    try {
+      await odataMerge(TRACKING_SRV, headPath(t.trackingNo), pendingUpdate.update)
+    } catch (err) {
+      const e = new Error(`Gate entry ${gateEntryNumber} (reference document ${docNumber}) was created in SAP, but the tracking could not be updated: ${err.message}`)
+      e.pendingUpdate = pendingUpdate
+      throw e
     }
+    return { gateEntryNumber, docNumber, docYear, message }
+  },
+
+  async retryPendingUpdate(pending) {
+    await odataMerge(TRACKING_SRV, headPath(pending.trackingNo), pending.update)
+    return { message: pending.message }
   },
 
   async gateOut(t) {
-    const now = nowSap()
-    await odataMerge(TRACKING_SRV, `/ZP_TRACKING_HEAD('${encodeURIComponent(t.trackingNo)}')`, {
+    await odataMerge(TRACKING_SRV, headPath(t.trackingNo), {
+      Gateout: 'X',
       Status: STATUS.COMPLETED,
-      GateOutFlag: 'X',
-      GateOutOn: now.date,
-      GateOutAt: now.time,
+      LastChangedBy: authConfig.loginId,
     })
     return { message: 'Gate Out was processed successfully.' }
   },
 }
 
-const backend = USE_MOCK ? mockApi : liveApi
-
 // ═══════════════════════════════════════════════════════════════
 // PUBLIC API (used by pages/GateInGateOut.jsx)
 // ═══════════════════════════════════════════════════════════════
 export const gateInGateOutApi = {
-  isMock: USE_MOCK,
-
-  /** Load a tracking by "Number/Year". Throws a user-readable error when it can't be used at the gate. */
+  /** Load a tracking by "Number/Year" (year optional). Throws a user-readable error when it can't be used at the gate. */
   async getTracking(input) {
     const parsed = parseTrackingInput(input)
     if (parsed.error) throw new Error(parsed.error)
-    const t = await backend.getTracking(parsed.trackingNo, parsed.year)
-    if (!t) throw new Error(`Tracking number ${str(input)} not found. Please check the number and year.`)
+    const t = await api.getTracking(parsed.trackingNo, parsed.year)
+    if (!t) {
+      const typed = parsed.year ? `${parsed.trackingNo}/${parsed.year}` : parsed.trackingNo
+      throw new Error(`Tracking number ${typed} does not exist.`)
+    }
     assertUsableAtGate(t)
     return t
   },
 
+  /** F4 value help on the tracking popup. */
+  async searchTrackings() {
+    return api.searchTrackings()
+  },
+
   /** Re-read after a write (no gate checks so a completed tracking still loads). */
   async refreshTracking(t) {
-    return backend.getTracking(t.trackingNo, t.year)
+    return api.getTracking(t.trackingNo, t.year)
   },
 
-  async getAsnItems(asnNum, asnYear) {
-    return backend.getAsnItems(asnNum, asnYear)
+  async getAsnItems(asnNum) {
+    return api.getAsnItems(asnNum)
   },
 
-  /** Gate Reporting: status change only. */
+  /** Gate Reporting: Gatereporting = X, status Gate Reported. */
   async processGateReporting(t) {
     if (!canGateReport(t)) throw new Error(`Gate reporting is not possible in status "${t?.status}".`)
-    return backend.gateReporting(t)
+    return api.gateReporting(t)
   },
 
-  /** Gate In: gate entry number + material document (mvt 103), updates the ASN header table. */
+  /** Gate In: ZHTTP_GATEIN, then Gateentry = X + numbers, status Reached Plant. */
   async processGateIn(t) {
     if (!canGateIn(t)) throw new Error(`Gate In is not possible in status "${t?.status}".`)
-    return backend.gateIn(t)
+    return api.gateIn(t)
   },
 
-  /** Gate Out: status change only, after (full or partial) goods receipt. */
+  /** Repeat only the table update after a Gate In whose SAP documents already exist. */
+  async retryPendingUpdate(pending) {
+    return api.retryPendingUpdate(pending)
+  },
+
+  /** Gate Out: Gateout = X, status Completed. Possible only after goods receipt. */
   async processGateOut(t) {
     if (!canGateOut(t)) throw new Error(`Gate Out is possible only after goods receipt. Current status: "${t?.status}".`)
-    return backend.gateOut(t)
-  },
-
-  /** DEMO ONLY (mock mode): simulate the Goods Receipt app posting 105 for this tracking. */
-  async simulateGoodsReceipt(t, partial = false) {
-    if (!USE_MOCK) throw new Error('Goods receipt is posted in the Goods Receipt app.')
-    return mockApi.simulateGoodsReceipt(t, partial)
+    return api.gateOut(t)
   },
 }
 

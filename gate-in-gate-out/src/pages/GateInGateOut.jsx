@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import PageLayout from '../layouts/PageLayout.jsx'
+import ValueHelpDialog from '../components/ValueHelpDialog.jsx'
 import {
   gateInGateOutApi,
   authConfig,
@@ -9,7 +10,6 @@ import {
   canGateOut,
   isAwaitingGr,
   isGateCompleted,
-  MOVEMENT_TYPE_GATE_IN,
 } from '../services/GateInGateOut.js'
 import { getAsnAppUrl } from '../config/app.js'
 import { useUser } from '../context/UserContext.jsx'
@@ -94,7 +94,9 @@ function TrackingLookupDialog({ initialValue = '', canClose, onLoaded, onCancel 
   const [value, setValue] = useState(initialValue)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const inputRef = useRef(null)
+  const loadTrackings = useCallback(() => gateInGateOutApi.searchTrackings(), [])
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -159,15 +161,30 @@ function TrackingLookupDialog({ initialValue = '', canClose, onLoaded, onCancel 
                 setValue(e.target.value)
                 setError('')
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'F4') {
+                  e.preventDefault()
+                  setHelpOpen(true)
+                }
+              }}
               className={`w-full h-10 pl-3 pr-9 text-[14px] font-semibold tracking-wide border rounded-lg bg-white placeholder:italic placeholder:font-normal placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 transition-all ${
                 error
                   ? 'border-[#cc1c14] focus:ring-[#cc1c14]/15'
                   : 'border-[#d9d9d9] focus:border-[#0a6ed1] focus:ring-[#0a6ed1]/15'
               }`}
             />
-            <Search size={15} className="absolute right-3 text-[#94a3b8]" />
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              disabled={loading}
+              aria-label="Value help"
+              title="Value help (F4)"
+              className="absolute right-1.5 w-7 h-7 flex items-center justify-center rounded-md text-[#64748b] hover:text-[#0a6ed1] hover:bg-[#eff6ff] transition-colors cursor-pointer"
+            >
+              <Search size={15} />
+            </button>
           </div>
-          <p className="text-[11px] text-[#6a6d70] mt-1.5">Format: TrackingNumber/Year, e.g. 1000001293/2026</p>
+          <p className="text-[11px] text-[#6a6d70] mt-1.5">Format: TrackingNumber/Year, e.g. 1000001293/2026. Press F4 for value help.</p>
 
           {error && (
             <div className="mt-3 flex items-start gap-2 px-3 py-2 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-[12.5px] text-[#cc1c14]">
@@ -197,6 +214,25 @@ function TrackingLookupDialog({ initialValue = '', canClose, onLoaded, onCancel 
           </div>
         </form>
       </div>
+
+      {helpOpen && (
+        <ValueHelpDialog
+          title="Select Tracking Number"
+          columns={[
+            { key: 'id', label: 'Tracking Number' },
+            { key: 'vehicle', label: 'Truck Number' },
+            { key: 'supplierName', label: 'Vendor' },
+            { key: 'status', label: 'Status' },
+          ]}
+          load={loadTrackings}
+          onSelect={(row) => {
+            setHelpOpen(false)
+            setValue(row.id)
+            submit(row.id)
+          }}
+          onClose={() => setHelpOpen(false)}
+        />
+      )}
     </div>
   )
 }
@@ -388,7 +424,7 @@ function ConfirmActionDialog({ action, tracking, loading, onConfirm, onCancel })
               <Field label="IBD Number" value={tracking.ibdNumber} />
               <Field label="Total ASN Amount" value={`${fmtAmount(tracking.totalAsnAmount)} INR`} />
               {action === 'gateOut' && <Field label="Gate Entry No." value={tracking.gateEntryNo} />}
-              {action === 'gateOut' && <Field label="Document Number" value={tracking.doc103Number} />}
+              {action === 'gateOut' && <Field label="Document Number" value={tracking.docNumber} />}
             </div>
             <div className="mt-2.5 pt-2 border-t border-[#f1f5f9] flex items-center gap-1.5 flex-wrap">
               <span className="text-[10.5px] text-[#64748b] font-medium">ASNs:</span>
@@ -446,7 +482,7 @@ function Field({ label, value }) {
 // ═══════════════════════════════════════════════════════════════
 // RESULT DIALOG (Success / Error)
 // ═══════════════════════════════════════════════════════════════
-function ResultDialog({ type, title, message, onClose }) {
+function ResultDialog({ type, title, message, onClose, onRetry, retrying = false }) {
   const ok = type === 'success'
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
@@ -464,15 +500,31 @@ function ResultDialog({ type, title, message, onClose }) {
         <p className="text-[13.5px] text-[#475569] leading-relaxed mb-6 break-words">
           {message}
         </p>
+        {onRetry && (
+          <button
+            type="button"
+            disabled={retrying}
+            onClick={onRetry}
+            className="w-full h-10 mb-2.5 flex items-center justify-center gap-2 text-[13.5px] font-semibold text-white bg-[#0a6ed1] hover:bg-[#085caf] rounded-lg shadow-sm transition-all cursor-pointer disabled:opacity-60"
+          >
+            {retrying && <RefreshCw size={14} className="animate-spin" />}
+            {retrying ? 'Saving…' : 'Retry saving'}
+          </button>
+        )}
         <button
           type="button"
           autoFocus
+          disabled={retrying}
           onClick={onClose}
-          className={`w-full h-10 text-[13.5px] font-semibold text-white rounded-lg shadow-sm transition-all cursor-pointer ${
-            ok ? 'bg-[#107e3e] hover:bg-[#0d6632]' : 'bg-[#0a6ed1] hover:bg-[#085caf]'
+          className={`w-full h-10 text-[13.5px] font-semibold rounded-lg shadow-sm transition-all cursor-pointer disabled:opacity-60 ${
+            ok
+              ? 'text-white bg-[#107e3e] hover:bg-[#0d6632]'
+              : onRetry
+                ? 'text-[#475569] bg-[#f1f5f9] hover:bg-[#e2e8f0]'
+                : 'text-white bg-[#0a6ed1] hover:bg-[#085caf]'
           }`}
         >
-          OK
+          {onRetry ? 'Close' : 'OK'}
         </button>
       </div>
     </div>
@@ -499,7 +551,8 @@ export default function GateInGateOut() {
   const [asnDialog, setAsnDialog] = useState(null)
   const [confirmAction, setConfirmAction] = useState(null) // 'gateReporting' | 'gateIn' | 'gateOut'
   const [actionLoading, setActionLoading] = useState(false)
-  const [result, setResult] = useState(null) // { type, title, message }
+  const [result, setResult] = useState(null) // { type, title, message, pendingUpdate? }
+  const [retrying, setRetrying] = useState(false)
   const [toastMsg, setToastMsg] = useState('')
 
   // Auto-hide toast
@@ -554,20 +607,36 @@ export default function GateInGateOut() {
     } catch (err) {
       console.error(`[GateInGateOut.${action}]`, err)
       setConfirmAction(null)
-      setResult({ type: 'error', message: err.message || 'Something went wrong. Please try again.' })
+      setResult({
+        type: 'error',
+        message: err.message || 'Something went wrong. Please try again.',
+        pendingUpdate: err.pendingUpdate || null,
+      })
     } finally {
       setActionLoading(false)
     }
   }
 
-  const handleSimulateGr = async (partial) => {
+  // Gate In posted in SAP but the tracking update failed: repeat only the table update
+  const handleRetrySave = async () => {
+    if (!result?.pendingUpdate || retrying) return
+    setRetrying(true)
     try {
-      const res = await gateInGateOutApi.simulateGoodsReceipt(tracking, partial)
+      const res = await gateInGateOutApi.retryPendingUpdate(result.pendingUpdate)
       await refresh(tracking)
-      setToastMsg(res.message)
+      setActiveTab('asn')
+      setResult({ type: 'success', title: 'Gate In Completed!', message: res?.message || 'Processed successfully.' })
     } catch (err) {
-      setResult({ type: 'error', message: err.message })
+      setResult((r) => ({ ...r, message: `Saving failed again: ${err.message}` }))
+    } finally {
+      setRetrying(false)
     }
+  }
+
+  // Back: from a loaded tracking to the tracking popup (next truck); with none loaded → portal
+  const handleBack = () => {
+    setTracking(null)
+    setLookupOpen(true)
   }
 
   const t = tracking
@@ -601,6 +670,7 @@ export default function GateInGateOut() {
       supplierName={t?.supplierName || ''}
       supplierLocation={t?.supplierLocation || ''}
       headerActions={headerActions}
+      onBack={t ? handleBack : undefined}
     >
       <div className="bg-[#f3f6fb] flex-1 flex flex-col h-full min-h-0 overflow-hidden font-sans">
         {t ? (
@@ -803,7 +873,7 @@ export default function GateInGateOut() {
                               </td>
                               <td className="py-3.5 px-4 text-[#334155]">{asn.totalLineItems}</td>
                               <td className="py-3.5 px-4 font-semibold text-[#0f2d59]">{asn.ibdNumber || '—'}</td>
-                              <td className="py-3.5 px-4 text-[#334155]">{asn.doc103Number || ''}</td>
+                              <td className="py-3.5 px-4 text-[#334155]">{asn.docNumber || ''}</td>
                               <td className="py-3.5 px-4 text-[#334155]">{asn.plant || '—'}</td>
                               <td className="py-3.5 px-4">
                                 <span className="inline-block px-2 py-0.5 rounded border-l-[3px] border-l-[#107e3e] border border-[#e2e8f0] bg-[#f0fdf4] text-[#1f2937] font-medium text-[12.5px]">
@@ -839,7 +909,7 @@ export default function GateInGateOut() {
                           <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11.5px]">
                             <Field label="IBD Number" value={asn.ibdNumber} />
                             <Field label="Line Items" value={String(asn.totalLineItems)} />
-                            <Field label="Document Number" value={asn.doc103Number} />
+                            <Field label="Document Number" value={asn.docNumber} />
                             <Field label="Plant" value={asn.plant} />
                             <Field label="Invoice Date" value={asn.invoiceDate} />
                             <Field label="Shift" value={asn.shift} />
@@ -974,6 +1044,8 @@ export default function GateInGateOut() {
             type={result.type}
             title={result.title}
             message={result.message}
+            onRetry={result.pendingUpdate ? handleRetrySave : undefined}
+            retrying={retrying}
             onClose={() => setResult(null)}
           />
         )}
@@ -1026,26 +1098,24 @@ function StatusHint({ tracking, awaitingGr, completed }) {
   let tone = { bg: '#eff6ff', border: '#bfdbfe', text: '#0a6ed1' }
   let Icon = Info
   let msg = ''
-  const s = tracking.status.toLowerCase()
+  const f = tracking.flags
 
-  if (s === 'in transit') {
+  if (completed) {
+    tone = { bg: '#ecfdf5', border: '#a7f3d0', text: '#107e3e' }
+    Icon = CheckCircle2
+    msg = 'Gate Out is done. This tracking is completed.'
+  } else if (!f.gateReporting) {
     msg = 'Vehicle is in transit. When it reaches the gate, do Gate Reporting.'
-  } else if (s === 'gate reported') {
+  } else if (!f.gateEntry) {
     msg = 'Vehicle has reported at the gate. Gate In will generate the gate entry number and document number.'
   } else if (awaitingGr) {
     tone = { bg: '#faf5ff', border: '#e9d5ff', text: '#7e22ce' }
     Icon = Hourglass
     msg = `Gate entry ${tracking.gateEntryNo} is done. Goods Receipt is posted against the ASN in the Goods Receipt app. Gate Out is enabled after that.`
-  } else if (s.includes('received')) {
+  } else if (f.goodsReceived) {
     tone = { bg: '#ecfdf5', border: '#a7f3d0', text: '#107e3e' }
     Icon = PackageCheck
-    msg = s.includes('partial')
-      ? 'Goods receipt is posted for part of the quantity. The open quantity stays on the ASN. The empty vehicle can now do Gate Out.'
-      : 'Goods receipt is posted. The empty vehicle can now do Gate Out.'
-  } else if (completed) {
-    tone = { bg: '#ecfdf5', border: '#a7f3d0', text: '#107e3e' }
-    Icon = CheckCircle2
-    msg = 'Gate Out is done. This tracking is completed.'
+    msg = 'Goods receipt is posted for all ASNs. The empty vehicle can now do Gate Out.'
   }
   if (!msg) return null
 

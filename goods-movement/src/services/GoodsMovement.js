@@ -4,7 +4,7 @@ import { formatAsnForSap, getSapTimestamp } from './CreateMovement.js'
 const SRV = '/sap/opu/odata/sap/ZSB_TRACKING'
 const ASN_ODATA_SRV = '/sap/opu/odata/sap/ZSB_PURCAHSE'
 const HTTP_SRV = '/sap/bc/http/sap/ZHTTP_TRACKING'
-const HTTP_SHIPMENT_SRV = '/sap/bc/http/sap/ZHTTP_SHIPMENT?sap-client=080'
+const HTTP_SHIPMENT_SRV = '/sap/bc/http/sap/ZHTTP_SHIPMENT?'
 
 export const authConfig = { loginId: '', loginType: '' }
 
@@ -172,8 +172,8 @@ export const getStatusBadgeStyle = (status) => {
     }
   }
 
-  // 5. Gate Reporting / Gate Entry -> PURPLE
-  if (s.includes('gate') || s.includes('reporting') || s.includes('entry')) {
+  // 5. Gate Reporting / Gate Entry / Reached Plant -> PURPLE
+  if (s.includes('gate') || s.includes('reporting') || s.includes('entry') || s.includes('reached')) {
     return {
       classes: 'bg-[#faf5ff] text-[#7e22ce] border border-[#e9d5ff]',
       color: 'purple',
@@ -191,15 +191,33 @@ const resolveStatusColor = (statusText) => {
   return getStatusBadgeStyle(statusText).color
 }
 
+const isX = (v) => String(v || '').trim().toUpperCase() === 'X'
+
+// Tracking year from ZP_TRACKING_HEAD-Trackingyear; older rows without it fall back to the creation year
+const trackingYearOf = (d) => {
+  const y = String(d?.Trackingyear || '').trim()
+  if (y) return y
+  const ms = String(d?.CreatedAt || '').match(/\/Date\((\d+)/)
+  return ms ? String(new Date(parseInt(ms[1], 10)).getFullYear()) : ''
+}
+
 const buildTimelineFromHead = (head) => {
   const status = String(head.Status || '').toLowerCase()
   const createdDate = head.CreatedAt || head.CreatedDate || ''
   
-  const isShipped = status.includes('transit') || status.includes('shipped') || status.includes('gate') || status.includes('received') || status.includes('completed')
-  const isGateReporting = status.includes('reporting') || status.includes('gate entry') || status.includes('received') || status.includes('completed')
-  const isGateEntry = status.includes('gate entry') || status.includes('gate in') || status.includes('received') || status.includes('completed')
-  const isGoodsReceived = status.includes('received') || status.includes('completed')
-  const isCompleted = status.includes('completed')
+  // Gate steps come from the X flags the Gate In / Gate Out and Goods Receipt apps set on
+  // ZP_TRACKING_HEAD (Gatereporting, Gateentry, Goodsreceived, Gateout); status text only as fallback.
+  const f = {
+    rep: isX(head.Gatereporting),
+    ent: isX(head.Gateentry),
+    gr: isX(head.Goodsreceived),
+    out: isX(head.Gateout),
+  }
+  const isCompleted = f.out || status.includes('completed')
+  const isGoodsReceived = f.gr || isCompleted || status.includes('received')
+  const isGateEntry = f.ent || isGoodsReceived || status.includes('reached') || status.includes('gate entry')
+  const isGateReporting = f.rep || isGateEntry || status.includes('gate reported') || status.includes('reporting')
+  const isShipped = isGateReporting || status.includes('transit') || status.includes('shipped') || !!String(head.IBDnumber || '').trim()
 
   return [
     { key: 'created', label: 'Created', completed: true, timestamp: fromSapDateDisplay(createdDate) },
@@ -213,14 +231,15 @@ const buildTimelineFromHead = (head) => {
 
 const mapHeadItem = (d) => {
   const rawId = String(d.TrackingId || '').trim()
-  const trackId = rawId ? `${rawId}/2026` : ''
+  const year = trackingYearOf(d)
+  const trackId = rawId ? (year ? `${rawId}/${year}` : rawId) : ''
   const status = d.Status || 'In Transit'
   const statusColor = resolveStatusColor(status)
 
   return {
     id: trackId,
     trackingNo: rawId,
-    year: '2026',
+    year,
     companyCode: d.CompanyCode || '',
     companyCodeDesc: d.CompanyCode || '',
     supplier: d.Supplier || '',
@@ -246,7 +265,7 @@ const mapHeadItem = (d) => {
     pollutionCertificateApplicable: d.PollutionCertFlag ? 'Yes' : 'No',
     safetyEquipments: d.SafetyEquipmentFlag ? 'Yes' : 'No',
     safetyGuardForMaterial: d.SafetyGuardFlag ? 'Yes' : 'No',
-    totalAsnAmount: parseFloat(d.TotalAsnAmount || '0.00'),
+    totalAsnAmount: parseFloat(d.TotalAsnAmount || '0.00'), // replaced by Σ ZP_TRACKING_ASN-Asnamount in getTracking
     ibdNumber: d.IBDnumber || d.IbdNumber || d.IBDNumber || d.ibdNumber || '',
     timeline: buildTimelineFromHead(d),
     asns: [],
@@ -370,6 +389,9 @@ export const goodsMovementApi = {
             console.warn('[GoodsMovement.getTracking] ASN metadata lookup notice:', pErr.message)
           }
 
+          item.totalAsnAmount = asnList
+            .filter(a => !isX(a.Iscancelled))
+            .reduce((sum, a) => sum + (parseFloat(a.Asnamount) || 0), 0) || item.totalAsnAmount
           item.asns = asnList.map(a => {
             const rawAsn = String(a.AsnNo || '').trim()
             const meta = purMetaMap.get(rawAsn) || purMetaMap.get(rawAsn.replace(/^0+/, '')) || {}
@@ -450,7 +472,7 @@ export const goodsMovementApi = {
     }
 
     try {
-      const res = await fetch(`${HTTP_SRV}?sap-client=080`, {
+      const res = await fetch(`${HTTP_SRV}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -750,7 +772,7 @@ export const goodsMovementApi = {
 
       // Dual-update ZHTTP_TRACKING with Type 'U' if backend listens on HTTP service for IBD
       if (generatedIbd) {
-        fetch(`${HTTP_SRV}?sap-client=080`, {
+        fetch(`${HTTP_SRV}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

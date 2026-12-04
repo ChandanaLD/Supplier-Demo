@@ -2,7 +2,7 @@ import { MOCK_ASN_HELP, MOCK_FIXED_BINS } from '../data/mockData.js'
 
 const SRV = '/sap/opu/odata/sap/ZSB_TRACKING'
 const ASN_ODATA_SRV = '/sap/opu/odata/sap/ZSB_PURCAHSE'
-const HTTP_SRV = '/sap/bc/http/sap/ZHTTP_TRACKING?sap-client=080'
+const HTTP_SRV = '/sap/bc/http/sap/ZHTTP_TRACKING'
 
 export const authConfig = { loginId: '', loginType: '' }
 
@@ -446,10 +446,12 @@ export const createMovementApi = {
     const supplierLocation = form.supplierLocation || primaryAsn.supplierLocation || ''
 
     // 2. Persist to OData ZP_TRACKING_HEAD and ZP_TRACKING_ASN
+    const saveErrors = []
     try {
       const token = await fetchCsrfToken()
       const headPayload = {
         TrackingId: generatedTrackNo,
+        Trackingyear: year, // backend meeting 3 Dec: Trackingyear on ZP_TRACKING_HEAD
         CompanyCode: companyCode,
         Supplier: supplierCode,
         SupplierName: supplierName,
@@ -479,30 +481,51 @@ export const createMovementApi = {
       })
 
       if (res.ok) {
-        // Save ASN associations to ZP_TRACKING_ASN
+        // Save ASN associations to ZP_TRACKING_ASN, with the ASN amount (invoice amount entered at
+        // ASN creation) so Gate In / Gate Out can show the Total ASN Amount (backend meeting 3 Dec)
         for (const asn of form.asnNums || []) {
           const formattedAsnNo = formatAsnForSap(asn.asnId)
-          await fetch(`${SRV}/ZP_TRACKING_ASN`, {
-            method: 'POST',
-            headers: {
-              ...getHeaders(),
-              'Content-Type': 'application/json',
-              'X-CSRF-Token': token,
-            },
-            credentials: 'include',
-            body: JSON.stringify({
-              TrackingId: generatedTrackNo,
-              AsnNo: formattedAsnNo,
-              Iscancelled: '',
-            }),
-          }).catch((e) => console.warn('ASN post warning:', e))
+          try {
+            const asnRes = await fetch(`${SRV}/ZP_TRACKING_ASN`, {
+              method: 'POST',
+              headers: {
+                ...getHeaders(),
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': token,
+              },
+              credentials: 'include',
+              body: JSON.stringify({
+                TrackingId: generatedTrackNo,
+                AsnNo: formattedAsnNo,
+                Asnamount: (parseFloat(asn.invoiceAmount) || 0).toFixed(2),
+                CreatedBy: authConfig.loginId || '',
+                CreatedAt: `/Date(${Date.now()})/`,
+                Iscancelled: '',
+              }),
+            })
+            if (!asnRes.ok) {
+              const errText = await asnRes.text().catch(() => '')
+              saveErrors.push(`ASN ${formattedAsnNo}: HTTP ${asnRes.status} ${errText.slice(0, 200)}`)
+            }
+          } catch (e) {
+            saveErrors.push(`ASN ${formattedAsnNo}: ${e.message}`)
+          }
         }
       } else {
         const errText = await res.text().catch(() => '')
-        console.warn(`[CreateMovement] OData save warning (${res.status}):`, errText)
+        saveErrors.push(`tracking header: HTTP ${res.status} ${errText.slice(0, 200)}`)
       }
     } catch (odataErr) {
-      console.warn('[CreateMovement] OData save warning:', odataErr.message)
+      saveErrors.push(odataErr.message)
+    }
+
+    // The tracking number already exists in SAP: say so instead of hiding the failed save
+    // (local dev keeps the old warning-only behaviour, like the rest of this file)
+    if (saveErrors.length) {
+      console.error('[CreateMovement] OData save failed:', saveErrors)
+      if (import.meta.env.PROD) throw new Error(
+        `Tracking number ${generatedTrackNo}/${year} was generated in SAP, but saving it failed (${saveErrors.join('; ')}). Please contact support before creating it again.`
+      )
     }
 
     return {
