@@ -1,0 +1,76 @@
+_schema-version: "3.3"
+ID: gate-in-gate-out
+version: 1.0.0
+
+modules:
+  - name: gig-ui
+    type: html5
+    path: .
+    build-parameters:
+      builder: custom
+      commands:
+        - npm run build:cf
+      build-result: dist
+      supported-platforms: []
+
+  - name: gig-content
+    type: com.sap.application.content
+    path: .
+    requires:
+      - name: gig-html5-host
+        parameters:
+          content-target: true
+    build-parameters:
+      build-result: resources
+      requires:
+        - name: gig-ui
+          artifacts:
+            - '*.zip'
+          target-path: resources/
+
+  - name: gig-approuter
+    type: approuter.nodejs
+    path: approuter
+    parameters:
+      memory: 256M
+      disk-quota: 256M
+    requires:
+      - name: gig-xsuaa
+      - name: gig-html5-runtime
+      - name: gig-destination
+
+resources:
+  - name: gig-destination
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: destination
+      service-plan: lite
+
+  - name: gig-html5-host
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: html5-apps-repo
+      service-plan: app-host
+
+  - name: gig-html5-runtime
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: html5-apps-repo
+      service-plan: app-runtime
+
+  - name: gig-xsuaa
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: xsuaa
+      service-plan: application
+      path: xs-security.json
+
+parameters:
+  deploy_mode: html5-repo
+  enable-parallel-deployments: true
+
+build-parameters:
+  before-all:
+    - builder: custom
+      commands:
+        - npm install

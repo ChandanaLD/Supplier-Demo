@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+:root {
+  --brand: #00a0e4;
+  --accent: #0a7cc2;
+  --brand-dark: #0067a6;
+  --ink: #1b2430;
+  --muted: #5f6b7a;
+  --line: #e2e7ee;
+  --bg: #f4f7fa;
+  --card: #ffffff;
+  --radius: 10px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+a {
+  color: inherit;
+}
+
+/* ── Animations used by modals, tabs and toasts ── */
+@keyframes grFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes grScaleIn {
+  from { opacity: 0; transform: scale(0.95) translateY(-6px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes grSlideUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fade-in  { animation: grFadeIn .18s ease-out both; }
+.animate-scale    { animation: grScaleIn .2s ease-out both; }
+.animate-slide-up { animation: grSlideUp .25s ease-out both; }
+
+/* Thin scrollbars for horizontally scrolling tables / timelines */
+.gr-scroll::-webkit-scrollbar { height: 6px; width: 6px; }
+.gr-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+.gr-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* Leave room for the iPhone home indicator under the sticky action bar */
+.safe-bottom { padding-bottom: max(0.875rem, env(safe-area-inset-bottom)); }

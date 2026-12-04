@@ -1,0 +1,10 @@
+{
+  "name": "sr-approuter",
+  "version": "1.0.0",
+  "dependencies": {
+    "@sap/approuter": "^16"
+  },
+  "scripts": {
+    "start": "node approuter.js"
+  }
+}

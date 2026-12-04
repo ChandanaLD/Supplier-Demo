@@ -1,0 +1,50 @@
+/* ── Design tokens ─────────────────────────────────────────── */
+:root {
+  --brand: #0097e0;          /* Daikin blue */
+  --brand-600: #0a6ed1;      /* primary action (matches ASN / SR apps) */
+  --brand-700: #0858a8;
+  --navy: #0f2d59;
+  --navy-900: #0a1f3f;
+  --ink: #16213a;
+  --muted: #5c6880;
+  --subtle: #8a95a8;
+  --line: #e4e9f1;
+  --bg: #f3f6fb;
+  --card: #ffffff;
+  --success: #12a36d;
+  --warning: #e08a1e;
+  --danger: #d2463c;
+
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 22px;
+  --shadow-sm: 0 1px 2px rgba(15, 45, 89, .06), 0 1px 3px rgba(15, 45, 89, .06);
+  --shadow: 0 6px 24px -8px rgba(15, 45, 89, .18);
+  --shadow-lg: 0 20px 48px -16px rgba(15, 45, 89, .28);
+
+  --font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--bg); }
+a { color: inherit; }
+button { font: inherit; }
+input { font: inherit; }
+
+.wordmark {
+  font-weight: 800;
+  letter-spacing: .22em;
+  font-size: 20px;
+  color: var(--brand);
+}
+.wordmark--light { color: #fff; }
+
+.container { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+@media (max-width: 640px) { .container { padding: 0 16px; } }
+
+:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; }
