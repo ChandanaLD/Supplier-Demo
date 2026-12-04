@@ -8,8 +8,8 @@ export default function POlineitem() {
   const location = useLocation()
 
   const agreement = location.state?.agreement || null
-  const poNo = location.state?.poNo || agreement?.id || '7000037175'
-  const itemNo = location.state?.item?.itemNo || location.state?.item?.ebelp || '10'
+  const poNo = location.state?.poNo || agreement?.id || ''
+  const itemNo = location.state?.item?.itemNo || location.state?.item?.ebelp || ''
 
   const currentCompany = agreement
     ? `${agreement.companyCode}${agreement.companyCodeName ? ` (${agreement.companyCodeName})` : ''}`
@@ -111,7 +111,7 @@ export default function POlineitem() {
                 </thead>
                 <tbody className="divide-y divide-[#f3f4f6]">
                   {scheduleLines.map((line, idx) => {
-                    const unit = line.unit || 'NO'
+                    const unit = line.unit || ''
                     const schedQty = line.scheduleQty || line.deliverySchedule || '0.00'
                     const delQty = line.deliveredQty || '0.00'
 

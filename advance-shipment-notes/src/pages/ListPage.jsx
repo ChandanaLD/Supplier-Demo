@@ -667,10 +667,10 @@ onClearFilters: () => {
   const renderGeneralData = () => {
     if (!asn) return null
     const g = asn.generalData || {}
-    const invoiceNum = g.supplierInvoice || asn.invoice || 'IBH757321'
+    const invoiceNum = g.supplierInvoice || asn.invoice || ''
     const baseDocText = g.baseDocument || (asn.purchaseOrder ? (String(asn.purchaseOrder).startsWith('5') ? `SA : ${asn.purchaseOrder}` : `PO : ${asn.purchaseOrder}`) : 'PO : 4500017553')
-    const invAmount = Number(g.invoiceAmount !== undefined ? g.invoiceAmount : (asn.amount || 10.00)).toFixed(2)
-    const invDate = g.invoiceDate || asn.date || 'Nov 05, 2026'
+    const invAmount = Number(g.invoiceAmount !== undefined ? g.invoiceAmount : (asn.amount)).toFixed(2)
+    const invDate = g.invoiceDate || asn.date || ''
 
     return (
       <div className="anim-fade px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
@@ -743,29 +743,29 @@ onClearFilters: () => {
                 <tr key={idx} className="hover:bg-[#f8fafc] transition-colors duration-150">
                   {/* 1. Delivery Date */}
                   <td className="py-3.5 px-4 text-[#16213a] whitespace-nowrap font-medium">
-                    {item.deliveryDate || item.shipmentDate || '24.11.2026'}
+                    {item.deliveryDate || item.shipmentDate || ''}
                   </td>
 
                   {/* 2. Material (Name on line 1, Code on line 2) */}
                   <td className="py-3.5 px-4 text-[#16213a]">
-                    <div className="font-bold text-[#16213a]">{item.material || item.materialName || 'FRONT MUFFLER'}</div>
-                    <div className="text-[12px] text-[#5c6880] font-medium mt-0.5">{item.materialCode || item.material || '2P492288-1 A'}</div>
+                    <div className="font-bold text-[#16213a]">{item.material || item.materialName || ''}</div>
+                    <div className="text-[12px] text-[#5c6880] font-medium mt-0.5">{item.materialCode || item.material || ''}</div>
                   </td>
 
                   {/* 3. Quantity */}
                   <td className="py-3.5 px-4 whitespace-nowrap">
                     <span className="font-bold text-[#16213a]">{item.quantity || item.asnAvlQty || item.poQty || 10}</span>{' '}
-                    <span className="text-[#5c6880] text-[12px] font-semibold">{item.unit || 'NOS'}</span>
+                    <span className="text-[#5c6880] text-[12px] font-semibold">{item.unit || ''}</span>
                   </td>
 
                   {/* 4. Amount */}
                   <td className="py-3.5 px-4 font-bold text-[#0f2d59] whitespace-nowrap">
-                    {Number(item.amount || item.netPrice || 10.00).toFixed(2)}
+                    {Number(item.amount || item.netPrice).toFixed(2)}
                   </td>
 
                   {/* 5. HSN/SAC */}
                   <td className="py-3.5 px-4 text-[#16213a] whitespace-nowrap font-medium">
-                    {item.hsnSac || item.hsnCode || '84159000'}
+                    {item.hsnSac || item.hsnCode || ''}
                   </td>
 
                   {/* 6. IGST */}
@@ -797,7 +797,7 @@ onClearFilters: () => {
             <div className="divide-y divide-[#f0f3f8]">
               <div className="flex items-center justify-between px-5 py-2.5 text-[13.5px]">
                 <span className="text-[#5c6880]">Taxable Value:</span>
-                <span className="text-[#16213a] font-bold">{Number(asn.taxSummary?.taxableValue || asn.amount || 10.00).toFixed(2)}</span>
+                <span className="text-[#16213a] font-bold">{Number(asn.taxSummary?.taxableValue || asn.amount).toFixed(2)}</span>
               </div>
               <div className="flex items-center justify-between px-5 py-2.5 text-[13.5px]">
                 <span className="text-[#5c6880]">IGST:</span>
@@ -819,7 +819,7 @@ onClearFilters: () => {
             <div className="flex items-center justify-between px-5 py-3.5 bg-gradient-to-r from-[#0f2d59] to-[#0a6ed1] text-white">
               <span className="font-bold text-[14px]">Total Amount:</span>
               <span className="font-extrabold text-[17px]">
-                {Number(asn.taxSummary?.totalAmount || ((Number(asn.amount) || 10.00) + asn.taxSummary.igst)).toFixed(2)}
+                {Number(asn.taxSummary?.totalAmount || ((Number(asn.amount)) + asn.taxSummary.igst)).toFixed(2)}
               </span>
             </div>
           </div>
@@ -834,7 +834,7 @@ onClearFilters: () => {
   const renderShipment = () => {
     if (!asn) return null
     const s = asn.shipment || {}
-    const trackingNum = s.trackingNo || '1000001285'
+    const trackingNum = s.trackingNo || ''
 
     return (
       <div className="anim-fade px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
@@ -853,15 +853,15 @@ onClearFilters: () => {
               </div>
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Driver Name:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.driverName || 'Vishwa'}</span>
+                <span className="text-[15px] font-semibold text-[#16213a]">{s.driverName || ''}</span>
               </div>
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Contact Number:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.contactNumber || '9900998877'}</span>
+                <span className="text-[15px] font-semibold text-[#16213a]">{s.contactNumber || ''}</span>
               </div>
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Transporter Name:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.transporterName || 'VRL'}</span>
+                <span className="text-[15px] font-semibold text-[#16213a]">{s.transporterName || ''}</span>
               </div>
             </div>
 
@@ -869,19 +869,19 @@ onClearFilters: () => {
             <div className="space-y-6">
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Transport Mode:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.transportMode || 'By Road'}</span>
+                <span className="text-[15px] font-semibold text-[#16213a]">{s.transportMode || ''}</span>
               </div>
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Vehicle Reg. No. / Docket:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.vehicleRegNo || 'TN09AA2222'}</span>
+                <span className="text-[15px] font-semibold text-[#16213a]">{s.vehicleRegNo || ''}</span>
               </div>
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Creation Date:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.creationDate || '05.11.2026'}</span>
+                <span className="text-[15px] font-semibold text-[#16213a]">{s.creationDate || ''}</span>
               </div>
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Creation Time:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.creationTime || '14:54:26'}</span>
+                <span className="text-[15px] font-semibold text-[#16213a]">{s.creationTime || ''}</span>
               </div>
             </div>
           </div>

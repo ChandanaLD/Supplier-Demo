@@ -934,8 +934,8 @@ export default function CreateASN() {
                           <td className="py-2 px-2.5 font-bold text-[#1f2937]">{it.materialNumber}</td>
                           <td className="py-2 px-2.5 text-[#4b5563] max-w-[180px] truncate" title={it.materialName}>{it.materialName}</td>
                           <td className="py-2 px-2.5 font-semibold text-[#0a6ed1]">{it.netPrice} INR</td>
-                          <td className="py-2 px-2.5 font-bold text-[#1f2937]">{it.avlAsnQty} {it.totalUnit || 'NO'}</td>
-                          <td className="py-2 px-2.5 text-[#1f2937] font-medium">{it.spq || '41.000'}</td>
+                          <td className="py-2 px-2.5 font-bold text-[#1f2937]">{it.avlAsnQty} {it.totalUnit || ''}</td>
+                          <td className="py-2 px-2.5 text-[#1f2937] font-medium">{it.spq || ''}</td>
                           <td className="py-2 px-2.5 text-[#1f2937] font-medium text-center">{ediTags}</td>
                           <td className="py-2 px-2.5 font-bold text-[#1f2937] text-right">{itemVal} INR</td>
                         </tr>
@@ -1132,7 +1132,7 @@ export default function CreateASN() {
                     ) : (
                       filteredItems.map((item) => {
                         const isSelected = selectedRowIds.includes(item.rowId)
-                        const unit = item.totalUnit || 'NO'
+                        const unit = item.totalUnit || ''
                         const maxAvl = getMaxAvl(item)
                         const exceeded = isQtyExceeded(item)
 
@@ -1176,7 +1176,7 @@ export default function CreateASN() {
 
                             {/* Storage Location */}
                             <td className="py-3 px-3 text-[#1f2937] font-medium">
-                              {item.storageLocation || 'RM02'}
+                              {item.storageLocation || ''}
                             </td>
 
                             {/* PO Qty. */}
@@ -1306,7 +1306,7 @@ export default function CreateASN() {
 
                             {/* SPQ */}
                             <td className="py-3 px-3 text-[#1f2937] font-medium">
-                              {item.spq || '41.000'}
+                              {item.spq || ''}
                             </td>
 
                             {/* PDIR No. */}
