@@ -66,27 +66,33 @@ function TaxMismatchSwitch({ value, onChange }) {
   return (
     <button
       type="button"
+      role="switch"
+      aria-checked={!!value}
       onClick={() => onChange(!value)}
-      className={`inline-flex items-center h-6 px-1 rounded-full transition-all border text-[11px] font-bold select-none cursor-pointer ${
-        value
-          ? 'bg-[#0a6ed1] border-[#0a6ed1] text-white'
-          : 'bg-[#f3f4f6] border-[#d1d5db] text-[#4b5563]'
+      className={`relative inline-block flex-shrink-0 w-[58px] h-6 rounded-full border transition-colors select-none cursor-pointer ${
+        value ? 'bg-[#0a6ed1] border-[#0a6ed1]' : 'bg-[#f3f4f6] border-[#d1d5db]'
       }`}
-      style={{ minWidth: 54 }}
     >
+      {/* Label sits on the side opposite the knob */}
       <span
-        className={`w-4 h-4 rounded-full bg-white shadow-sm flex items-center justify-center text-[10px] transform transition-transform ${
-          value ? 'translate-x-6 text-[#0a6ed1]' : 'translate-x-0 text-[#9ca3af]'
+        className={`absolute top-1/2 -translate-y-1/2 text-[10px] font-bold tracking-tight leading-none ${
+          value ? 'left-2.5 text-white' : 'right-2.5 text-[#4b5563]'
         }`}
       >
-        {value ? (
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+        {value ? 'YES' : 'NO'}
+      </span>
+
+      {/* Knob: stays inside the track in both states, tick is centred in it */}
+      <span
+        className={`absolute top-[2px] w-[18px] h-[18px] rounded-full bg-white shadow-sm flex items-center justify-center transition-all duration-200 ${
+          value ? 'left-[36px] text-[#0a6ed1]' : 'left-[2px] text-[#9ca3af]'
+        }`}
+      >
+        {value && (
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="20 6 9 17 4 12" />
           </svg>
-        ) : null}
-      </span>
-      <span className={`text-[10px] font-bold tracking-tight px-1.5 ${value ? '-order-1' : ''}`}>
-        {value ? 'YES' : 'NO'}
+        )}
       </span>
     </button>
   )
@@ -339,7 +345,7 @@ function AttachmentsPanel({ generalAttachments, pdirAttachments, onUpload, onRem
     const files = Array.from(e.target.files)
     for (const f of files) {
       if (!isAllowedFile(f)) {
-        alert(`File "${f.name}" is not supported. Use PDF, XLS, or XLSX.`)
+        setErrorDialog(`File "${f.name}" is not supported. Use PDF, XLS, or XLSX.`)
         continue
       }
       onUpload({
@@ -380,7 +386,7 @@ function AttachmentsPanel({ generalAttachments, pdirAttachments, onUpload, onRem
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <span className="text-[12px] sm:text-[13px] text-[#6b7280]">
-          Upload required invoices or inspection documents (PDF, XLS, XLSX)
+          Upload required invoices or inspection documents (PDF, XLS, XLSX)(optional)
         </span>
         <button
           onClick={() => inputRef.current?.click()}
@@ -444,6 +450,7 @@ export default function CreateASN() {
 
   // Top circular tab: 'info' | 'attachments'
   const [activeTab, setActiveTab] = useState('info')
+  const [errorDialog, setErrorDialog] = useState(null)
 
   // Top Left Card: Invoice Inputs
   const [invoiceNumber, setInvoiceNumber] = useState('')
@@ -462,7 +469,7 @@ export default function CreateASN() {
   // Selection is tracked by rowId (unique per item + schedule line)
   const [selectedRowIds, setSelectedRowIds] = useState([])
   // Mandatory attachment error dialog
-  const [attachmentError, setAttachmentError] = useState(false)
+  // const [attachmentError, setAttachmentError] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -619,31 +626,31 @@ export default function CreateASN() {
   const handleSubmitAsn = async (isDraft = false) => {
     if (inFlight.current) return
     if (selectedRowIds.length === 0) {
-      alert('Please select at least one item from the table.')
+      setErrorDialog('Please select at least one item from the table.')
       return
     }
 
     const badItem = selectedItems.find(isQtyInvalid)
     if (badItem) {
-      alert(
+      setErrorDialog(
         `Item ${badItem.itemNo} (schedule line ${badItem.schLine}): Avl. ASN Qty must be greater than 0 and not more than ${getMaxAvl(badItem)}.`
       )
       return
     }
 
     if (!invoiceNumber.trim() && !isDraft) {
-      alert('Invoice Number is required.')
+      setErrorDialog('Invoice Number is required.')
       return
     }
 
-    // At least one attachment is mandatory before the ASN is submitted
-    if (!isDraft && generalAttachments.length + pdirAttachments.length === 0) {
-      setAttachmentError(true)
-      return
-    }
+    // // At least one attachment is mandatory before the ASN is submitted
+    // if (!isDraft && generalAttachments.length + pdirAttachments.length === 0) {
+    //   setAttachmentError(true)
+    //   return
+    // }
 
     if (!poNo) {
-      alert('Open this page from a Purchase Order to create an ASN.')
+      setErrorDialog('Open this page from a Purchase Order to create an ASN.')
       return
     }
 
@@ -719,7 +726,7 @@ export default function CreateASN() {
         isDraft,
       })
     } catch (err) {
-      alert('Failed to save ASN: ' + err.message)
+      setErrorDialog('Failed to save ASN: ' + err.message)
     } finally {
       inFlight.current = false
       setSubmitting(false)
@@ -844,7 +851,7 @@ export default function CreateASN() {
           <div className="bg-white border border-[#e5e7eb] rounded-xl p-4 sm:p-5 shadow-sm space-y-3">
             <div>
               <label className="block text-[12px] sm:text-[13px] font-semibold text-[#4b5563] mb-1">
-                Invoice Number:
+                Invoice Number:<span className="text-[#dc2626] font-bold">*</span>
               </label>
               <input
                 type="text"
@@ -857,7 +864,7 @@ export default function CreateASN() {
 
             <div>
               <label className="block text-[12px] sm:text-[13px] font-semibold text-[#4b5563] mb-1">
-                Invoice Date:
+                Invoice Date:<span className="text-[#dc2626] font-bold">*</span>
               </label>
               <div className="relative">
                 <input
@@ -1435,7 +1442,7 @@ export default function CreateASN() {
           </div>
         </div>
       )}
-      {/* Mandatory attachment error */}
+      {/* Mandatory attachment error
       {attachmentError && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center px-4"
@@ -1453,7 +1460,41 @@ export default function CreateASN() {
             </button>
           </div>
         </div>
+      )} */}
+
+            {/* Validation / error popup */}
+      {errorDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center px-4"
+          style={{ background: 'rgba(15, 23, 42, 0.45)' }}
+          onClick={() => setErrorDialog(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-[380px] p-6 anim-fade"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-10 h-10 rounded-full bg-[#fee2e2] flex items-center justify-center flex-shrink-0">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#b91c1c" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="12" y1="8" x2="12" y2="12" />
+                  <line x1="12" y1="16" x2="12.01" y2="16" />
+                </svg>
+              </div>
+              <h3 className="text-[18px] font-bold text-[#b91c1c]">{errorDialog.title}</h3>
+            </div>
+            <p className="text-[14px] text-[#4b5563] mb-5">{errorDialog.message}</p>
+            <button
+              autoFocus
+              onClick={() => setErrorDialog(null)}
+              className="w-full py-2.5 bg-[#0a6ed1] text-white rounded-xl text-[14px] font-semibold hover:bg-[#085caf] transition-all cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       )}
+
       {/* Portal-based Tax Breakdown Popup */}
       {taxPopup && (
         <TaxBreakdownPopup

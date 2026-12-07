@@ -303,7 +303,7 @@ function mapHeader(raw) {
 
     type: str(raw.PurchaseOrderType || raw.Order_Type),
 
-    vendor: vendorName,
+    vendor: vendorNo,
 
     vendorNo,
 

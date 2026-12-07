@@ -735,10 +735,10 @@ const visibleAsns = useMemo(() => {
   const handleConfirmClick = () => {
     if (!asn) return
     // At least one attachment is mandatory before an ASN can be confirmed
-    if (!asn.attachments || asn.attachments.length === 0) {
-      setAttachmentError(true)
-      return
-    }
+    // if (!asn.attachments || asn.attachments.length === 0) {
+    //   setAttachmentError(true)
+    //   return
+    // }
     setConfirmError(null)
     setConfirmInvoice(asn.invoice && asn.invoice.toUpperCase() !== 'DRAFT' ? asn.invoice : '')
     setConfirmDate(asn.invoiceDateIso || '')
@@ -747,11 +747,11 @@ const visibleAsns = useMemo(() => {
 
   const handleConfirmSubmit = async () => {
     if (!asn) return
-    if (!asn.attachments || asn.attachments.length === 0) {
-      setConfirmOpen(false)
-      setAttachmentError(true)
-      return
-    }
+    // if (!asn.attachments || asn.attachments.length === 0) {
+    //   setConfirmOpen(false)
+    //   setAttachmentError(true)
+    //   return
+    // }
     setConfirmLoading(true)
     setConfirmError(null)
     try {
@@ -972,12 +972,16 @@ onClearFilters: () => {
             <div className="space-y-6">
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Tracking No.:</span>
-                <span
-                  className="text-[15px] font-bold text-[#0a6ed1] cursor-pointer hover:underline inline-flex items-center gap-1.5"
-                  onClick={() => navigate(`/shipment/GoodsMovement/goods-movement?track=${encodeURIComponent(trackingNum)}`)}>
-                  {trackingNum}
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" /></svg>
-                </span>
+                {trackingNum ? (
+                  <span
+                    className="text-[15px] font-bold text-[#0a6ed1] cursor-pointer hover:underline inline-flex items-center gap-1.5"
+                    onClick={() => navigate(`/shipment/GoodsMovement/goods-movement?track=${encodeURIComponent(trackingNum)}`)}>
+                    {trackingNum}
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" /></svg>
+                  </span>
+                ) : (
+                  <span className="text-[15px] font-semibold text-[#32363a]"></span>
+                )}
               </div>
               <div className="flex flex-col">
                 <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Driver Name:</span>
