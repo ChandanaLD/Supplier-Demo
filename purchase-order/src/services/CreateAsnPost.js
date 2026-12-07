@@ -1,13 +1,9 @@
 /**
  * Create ASN Post Service
- * Set USE_MOCK to false once live SAP OData service is connected.
- *
  * Two separate actions share one HTTP handler (ZHTTP_ASN_CREATE):
  *   - postCreateAsn : Create ASN  -> head Type 'A',  invoice required, ASN number required
  *   - postConfirmPo : Confirm PO  -> head Type 'CP', no invoice,       ASN number optional
  */
-export const USE_MOCK = false
-
 const ODATA_BASE = '/sap/opu/odata/sap/ZSB_PURCAHSE'
 const ASN_CREATE_URL = '/sap/bc/http/sap/ZHTTP_ASN_CREATE'
 
@@ -54,7 +50,7 @@ function toODataDate(v) {
  * (see saveAsnToOData).
  */
 export function buildAsnPayload({ poNo, invoice, selectedItems, header = {}, isDraft = false }) {
-  const companyCode = str(header.companyCode || '1000')
+  const companyCode = str(header.companyCode)
   const supplierCode = str(header.vendorNo || header.vendor || '')
   const plant = str(header.plant || selectedItems[0]?.plant || '')
 
@@ -244,17 +240,6 @@ export async function postCreateAsn({
   header = {},
   isDraft = false,
 }) {
-  if (USE_MOCK) {
-    await new Promise(r => setTimeout(r, 400))
-
-    return {
-      AsnNum: `DK-ASN-${Date.now().toString().slice(-6)}`,
-      FisYear: String(new Date().getFullYear()),
-      Po_No: poNo,
-      InvoiceNum: invoice.number,
-    }
-  }
-
   if (!poNo) {
     throw new Error('Purchase order number is missing')
   }
@@ -298,12 +283,6 @@ export async function postConfirmPo({
   selectedItems,
   header = {},
 }) {
-  if (USE_MOCK) {
-    await new Promise(r => setTimeout(r, 400))
-
-    return { AsnNum: '', FisYear: '', Po_No: poNo }
-  }
-
   if (!poNo) {
     throw new Error('Purchase order number is missing')
   }
@@ -373,10 +352,6 @@ export async function saveAsnToOData({
   startIndex = 0,
   isDraft = false,
 }) {
-  if (USE_MOCK) {
-    await new Promise(r => setTimeout(r, 200))
-    return { head: {}, items: [] }
-  }
   if (!asnNumber) throw new Error('ASN number is missing, cannot post to OData')
 
   // Reuse the same payload builder, then stamp the ASN number from the HTTP service

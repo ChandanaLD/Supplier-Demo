@@ -2,11 +2,8 @@
  * Create ASN Service
  * GET calls use the ZCDS_* views. Only lines that are CONFIRMED (present in ZP_PO_CONFIRM)
  * and not yet fully covered by earlier ASNs (ZP_PUR_ASN_ITEM) are offered.
- * Set USE_MOCK to false once live SAP OData service is connected.
  */
 import { fetchConfirmedMap, fetchAsnCreatedMap, getEligibleAsnLines } from './PurchaseOrder.js'
-
-export const USE_MOCK = false
 
 const ODATA_BASE = '/sap/opu/odata/sap/ZSB_PURCAHSE'
 
@@ -71,7 +68,7 @@ function mapItem(d) {
     netPrice:          str(d.Netprice || d.Netpr || '0.00'),
     supplierNetPrice:  str(d.Suppliernetprice || d.NetprVen || d.Netprice || d.Netpr || '0.00'),
     taxMismatch:       str(d.Taxmismatch || d.TaxChange) === 'X',
-    packingMaterialType: str(d.Packingmaterialtype || d.PkgMatType || 'Corrugated Box'),
+    packingMaterialType: str(d.Packingmaterialtype || d.PkgMatType),
     packingMaterialQty:  str(d.Packingmaterialqty || d.PkgMatQty || '1'),
     spq:               str(d.Spq || d.SOQ || ''),
     pdirNo:            str(d.Pdirno || d.PdirRefNo || ''),
@@ -90,7 +87,7 @@ function mapItem(d) {
 }
 
 function mapHeader(d) {
-  const companyCode = str(d.CompanyCode || d.Companycode || '1000')
+  const companyCode = str(d.CompanyCode || d.Companycode)
   const companyCodeName = str(d.CompanyCodeName || d.Companycode || '')
   const vendorNo = str(d.Supplier || d.Vendor_No || d.Vendor || '')
   const vendorName = str(d.SupplierFullName || d.Vendor_Name || d.Supplier || d.Vendor || '')
@@ -139,89 +136,6 @@ function finalizeItems(items) {
   }))
 }
 
-// Mock ASN data (only used when USE_MOCK = true)
-const MOCK_ASN_DATABASE = {
-  default: {
-    header: {
-      Po_No: '7000037175',
-      Werks: 'NMR',
-      Plant_Desc: 'Daikin Airconditioning -NMR (NMR)',
-      Buyer_Name: 'Rajesh Sharma',
-      Purchase_Group_Desc: 'Molded Resin Parts',
-      Currency: 'INR',
-      DraftAsn: false,
-      AsnNum: '',
-      asnheadertoasnitemnav: {
-        results: [
-          {
-            Ebelp: '00010',
-            Etenr: '1',
-            Maktx: 'PCB ASSY (EX22041)',
-            Matnr: '2P709876-1',
-            StorageLocation: 'RM02',
-            ShipDate: '20251202',
-            Eindt: '20251202',
-            Total_Qty: '10.00',
-            Po_Qty: '10.00',
-            Menge: '10.00',
-            Meins: 'NO',
-            DelQty: '0.00',
-            Asn_Created: '2.00',
-            Avl_Asn_Qty: '8',
-            Netpr: '12.00',
-            NetprVen: '12.00',
-            TaxChange: '',
-            PkgMatType: 'Corrugated Box',
-            PkgMatQty: '1',
-            SOQ: '41.000',
-            PdirRefNo: 'PDIR-2026-081',
-            Hsn_Code: '84149090',
-            Igst: 18,
-            Cgst: 0,
-            Sgst: 0,
-            Igst_per: '18',
-            Warehouse_No: 'W01',
-          },
-          {
-            Ebelp: '00020',
-            Etenr: '1',
-            Maktx: 'PCB ASSY (EX22041)',
-            Matnr: '2P709876-1',
-            StorageLocation: 'RM02',
-            ShipDate: '20251202',
-            Eindt: '20251202',
-            Total_Qty: '15.00',
-            Po_Qty: '15.00',
-            Menge: '15.00',
-            Meins: 'NO',
-            DelQty: '0.00',
-            Asn_Created: '2.00',
-            Avl_Asn_Qty: '13',
-            Netpr: '12.00',
-            NetprVen: '12.00',
-            TaxChange: '',
-            PkgMatType: 'Corrugated Box',
-            PkgMatQty: '1',
-            SOQ: '41.000',
-            PdirRefNo: 'PDIR-2026-082',
-            Hsn_Code: '84149090',
-            Igst: 18,
-            Cgst: 0,
-            Sgst: 0,
-            Igst_per: '18',
-            Warehouse_No: 'W01',
-          },
-        ],
-      },
-    },
-    pdirRefs: [
-      { PdirRefNo: 'PDIR-2026-081' },
-      { PdirRefNo: 'PDIR-2026-082' },
-      { PdirRefNo: 'PDIR-2026-083' },
-    ],
-  },
-}
-
 // GET helper that throws on HTTP errors and returns json.d.results
 async function getResults(url) {
   const res = await fetch(url, { headers: getHeaders(), credentials: 'include' })
@@ -232,20 +146,22 @@ async function getResults(url) {
 
 export const createAsnService = {
   async getAsnData(poNo) {
-    if (USE_MOCK) {
-      const entry = MOCK_ASN_DATABASE[poNo] || MOCK_ASN_DATABASE.default
-      const header = mapHeader({ ...entry.header, Po_No: poNo || entry.header.Po_No })
-      return { header, items: finalizeItems(header.items) }
-    }
-
     if (!poNo || poNo === 'undefined') throw new Error('No PO number provided')
 
     const poFilter = encodeURIComponent(`PurchaseOrder eq '${poNo}'`)
 
+    // A failed schedule-line read used to be swallowed silently, which produced an empty table with
+    // the misleading text "No confirmed items". It is now reported to the page as a warning.
+    let warning = ''
+
     const [headers, poItems, schs, confirmedMap, createdMap] = await Promise.all([
       getResults(`${ODATA_BASE}/ZCDS_PURCHASE_HEADER?$filter=${poFilter}&$format=json`).catch(() => []),
       getResults(`${ODATA_BASE}/ZCDS_PURCHASEITEM?$filter=${poFilter}&$format=json`),
-      getResults(`${ODATA_BASE}/ZCDS_PURCHASEITEM_SCH?$filter=${poFilter}&$format=json`).catch(() => []),
+      getResults(`${ODATA_BASE}/ZCDS_PURCHASEITEM_SCH?$filter=${poFilter}&$format=json`).catch((e) => {
+        warning = `Schedule lines could not be read (${e.message}). Items may be missing.`
+        console.warn('[CreateAsn] schedule lines failed:', e.message)
+        return []
+      }),
       // Strict: if the status read fails we must show an error, not guess which lines are confirmed
       fetchConfirmedMap(poNo, { strict: true }),
       // Required: if this fails we must not show full quantities again (qty already on earlier ASNs)
@@ -256,40 +172,47 @@ export const createAsnService = {
 
     // ONLY lines confirmed in ZP_PO_CONFIRM and not yet fully covered by earlier ASNs
     // (same helper that drives the Create ASN button on the PO page).
-    const rows = getEligibleAsnLines({ poItems, schs, confirmedMap, createdMap }).map(
-      ({ it, sch, orderQty, confQty, created, avlQty }) =>
-        mapItem({
+    const eligible = getEligibleAsnLines({ poItems, schs, confirmedMap, createdMap }) || []
+
+    console.info('[CreateAsn] PO', poNo, {
+      poItems: poItems.length,
+      scheduleLines: schs.length,
+      eligibleLines: eligible.length,
+    })
+
+    const rows = eligible.map(
+      ({ it, sch, orderQty, confQty, created, avlQty }) => {
+        // Coerce defensively: a non-numeric value here used to throw and blank the whole table
+        const createdN = Number(created) || 0
+        const avlN = Number(avlQty) || 0
+        return mapItem({
           Poitem: it.PurchaseOrderItem,
-          Scheduleitem: sch.PurchaseOrderScheduleLine,
+          Scheduleitem: sch?.PurchaseOrderScheduleLine,
           Material: it.Material,
           Materialname: it.PurchaseOrderItemText,
           Plant: it.Plant,
           Poqty: orderQty,
           Confirmedqty: confQty,
-          Deliveredqty: sch.PrevDelivQtyOfScheduleLine || it.StockTransferDeliveredQuantity || '0.00',
+          Deliveredqty: sch?.PrevDelivQtyOfScheduleLine || it.StockTransferDeliveredQuantity || '0.00',
           Netprice: it.NetPriceAmount || it.NetAmount || '0.00',
           Storageloc: it.StorageLocation,
-          Shipmentdate: sch.ScheduleLineDeliveryDate,
+          Shipmentdate: sch?.ScheduleLineDeliveryDate,
           Hsn_Code: it.CommodityCode,
           // Per-unit tax amounts from ZCDS_PURCHASEITEM (lowercase cgst / sgst / igst)
           Cgst: it.cgst,
           Sgst: it.sgst,
           Igst: it.igst,
           Meins: it.PurchaseOrderQuantityUnit,
-          Asncreatedqty: created.toFixed(3),
-          Asnavlqty: String(Number(avlQty.toFixed(3))),
+          Asncreatedqty: createdN.toFixed(3),
+          Asnavlqty: String(Number(avlN.toFixed(3))),
         })
+      }
     )
 
-    return { header, items: finalizeItems(rows) }
+    return { header, items: finalizeItems(rows), warning }
   },
 
   async getPdirRefs(poNo) {
-    if (USE_MOCK) {
-      const entry = MOCK_ASN_DATABASE[poNo] || MOCK_ASN_DATABASE.default
-      return entry.pdirRefs.map(mapPdir)
-    }
-
     try {
       const results = await getResults(
         `${ODATA_BASE}/ZP_PUR_ASN_ITEM?$filter=${encodeURIComponent(`Purchaseorder eq '${poNo}'`)}&$format=json`

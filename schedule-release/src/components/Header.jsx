@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { PORTAL_URL } from '../config/app.js'
 
 export default function Header({
-  companyCode = '1000',
+  companyCode = '',
   supplierName = '',
   supplierLocation = '',
   onBack,
@@ -10,7 +10,7 @@ export default function Header({
   const [detailsOpen, setDetailsOpen] = useState(false)
 
   // Extract short company code tag (e.g. "1810" from "1810 (IN Company Code)" or just "1810")
-  const shortCompany = String(companyCode || '').split(/[\s(]/)[0] || '1000'
+  const shortCompany = String(companyCode || '').split(/[\s(]/)[0] || ''
 
   const handleBack = onBack || (() => {
     if (window.history.length > 1) {

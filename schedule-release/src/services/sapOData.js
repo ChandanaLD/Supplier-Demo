@@ -36,7 +36,7 @@ export async function odataGet(entitySet, { filter = '', select = '', orderby = 
     if (type.includes('text/html')) {
       throw new Error(
         import.meta.env.DEV
-          ? 'The SAP service is not available in local dev. Run with mock data (default), or use the deployed app.'
+          ? 'The SAP service is not available in local dev. Use the deployed app.'
           : 'Your SAP session has expired — please reload the page to sign in again.',
       )
     }
@@ -218,4 +218,14 @@ export async function saveAgreementItems({ scheduleNo, vendor, rows, asnNumber, 
     }
   }
   return done.size
+}
+
+// 'YYYYMMDD' → 'Oct 22, 2026'
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+export const sapDateDisplay = (v) => {
+  const s = String(v ?? '').trim()
+  if (s.length !== 8) return s
+  const mi = parseInt(s.slice(4, 6), 10) - 1
+  if (mi < 0 || mi > 11) return s
+  return `${MONTHS[mi]} ${s.slice(6, 8)}, ${s.slice(0, 4)}`
 }

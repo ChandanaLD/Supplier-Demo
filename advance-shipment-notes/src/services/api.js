@@ -1,5 +1,3 @@
-import { mockAsnList, getMockAsnDetail } from '../data/mockData.js'
-
 // Live SAP OData Base Service for ZSB_PURCAHSE (CDS Projection entities ZP_PUR_ASN_HEAD and ZP_PUR_ASN_ITEM)
 const ODATA_BASE = '/sap/opu/odata/sap/ZSB_PURCAHSE'
 export const authConfig = { loginId: '', loginType: '' }
@@ -115,20 +113,20 @@ export function formatSapDate(v) {
   return s
 }
 
+// '/Date(ms)/', 'YYYYMMDD' or 'YYYY-MM-DD' -> 'YYYY-MM-DD' ('' when empty/invalid)
+export function sapDateToIso(v) {
+  const t = String(v ?? '').trim()
+  const m = /\/Date\((-?\d+)/.exec(t)
+  if (m) return new Date(Number(m[1])).toISOString().slice(0, 10)
+  if (/^\d{8}$/.test(t) && t !== '00000000') return `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}`
+  if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10)
+  return ''
+}
+
 const sapTime = (v) => {
   const s = str(v).padStart(6, '0')
   return `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4, 6)}`
 }
-
-// function deriveStatus(d) {
-//   if (d.Cancel === true || str(d.Cancel) === 'X') return { status: 'Cancelled', color: 'red' }
-//   if (str(d.Status)) {
-//     const s = str(d.Status)
-//     return { status: s, color: s.toLowerCase() === 'confirmed' ? 'blue' : 'red' }
-//   }
-//   return { status: 'Confirmed', color: 'green' }
-// }
-
 
 function deriveStatus(d) {
   if (
@@ -137,6 +135,11 @@ function deriveStatus(d) {
     str(d.Cancel).toUpperCase() === 'X'
   ) {
     return { status: 'Cancelled', color: 'red' }
+  }
+
+  // Saved as draft from Create ASN (Isdraft = 'X') and not yet confirmed (Issaved empty)
+  if (isDraftRow(d)) {
+    return { status: 'Draft ASN', color: 'red' }
   }
 
   if (str(d.Status)) {
@@ -148,6 +151,11 @@ function deriveStatus(d) {
   }
 
   return { status: 'Confirmed', color: 'green' }
+}
+
+// A draft is a head row saved with Isdraft = 'X' whose Issaved flag was never set
+function isDraftRow(d) {
+  return str(d.Isdraft).toUpperCase() === 'X' && str(d.Issaved).toUpperCase() !== 'X'
 }
 
 /**
@@ -174,7 +182,7 @@ function mapHeader(d, idx = 0) {
     ? `${supplierName}${supplier && !supplierName.includes(supplier) ? ` (${supplier})` : ''}`
     : (supplier ? `Supplier (${supplier})` : '')
 
-  const resolvedPlantName = plantDesc || (plant === '1810' ? 'IN Plant' : (plant ? `Plant (${plant})` : ''))
+  const resolvedPlantName = plantDesc || (plant ? `Plant (${plant})` : '')
 
   // Guaranteed 100% unique ID for each item so clicking one never selects all empty items
   const uniqueId = rawAsn
@@ -208,6 +216,8 @@ function mapHeader(d, idx = 0) {
     date: invDate,
     status,
     statusColor: color,
+    isDraft: isDraftRow(d),
+    invoiceDateIso: sapDateToIso(d.Invoicedate || d.Invoice_Date),
     vendor: resolvedVendor,
     generalData: {
       supplierInvoice: invNo,
@@ -225,14 +235,14 @@ function mapHeader(d, idx = 0) {
       plantName: resolvedPlantName,
     },
     shipment: {
-      trackingNo: str(d.TrackingNo) || `TRK-${uniqueId}`,
-      driverName: str(d.NameDrvr) || 'Ramesh Kumar',
-      contactNumber: str(d.DrvContactNum) || '9876543210',
-      transporterName: str(d.TransporterName) || 'Standard Freight',
-      transportMode: TRANS_MODE[str(d.TransportMode)] || str(d.TransportMode) || 'By Road',
-      vehicleRegNo: str(d.VehicleRegNumb) || 'RJ14AB1234',
+      trackingNo: str(d.TrackingNo),
+      driverName: str(d.NameDrvr),
+      contactNumber: str(d.DrvContactNum),
+      transporterName: str(d.TransporterName),
+      transportMode: TRANS_MODE[str(d.TransportMode)] || str(d.TransportMode),
+      vehicleRegNo: str(d.VehicleRegNumb),
       creationDate: invDate,
-      creationTime: str(d.CreationTime) ? sapTime(d.CreationTime) : '10:00:00',
+      creationTime: str(d.CreationTime) ? sapTime(d.CreationTime) : '',
     },
     items: [],
     taxSummary: {
@@ -257,6 +267,7 @@ function mapItem(d) {
 
   return {
     itemNo: str(d.Asnitem || d.ItemNo),
+    itemKeyPath: itemKeyPath(d),
     poItem: str(d.Poitem || d.Ebelp),
     scheduleItem: str(d.Scheduleitem || d.schd_line || '1'),
     purchaseOrder: str(d.Purchaseorder || d.Order_num),
@@ -277,7 +288,7 @@ function mapItem(d) {
     taxMismatch: str(d.Taxmismatch),
     packagingType: str(d.Packingmaterialtype),
     packingQty: num(d.Packingmaterialqty),
-    spq: str(d.Spq || '41.000'),
+    spq: str(d.Spq),
     pdirNo: str(d.Pdirno),
     // Table display fields
     quantity: qty,
@@ -371,13 +382,96 @@ export function buildPartTag(asn, item, opts = {}) {
   }
 }
 
+// ── Draft ASN helpers ────────────────────────────────────────────
+// Key predicate of a ZP_PUR_ASN_ITEM row (taken from the service's own uri when present)
+function itemKeyPath(d) {
+  const m = String(d.__metadata?.uri || '').match(/\/ZP_PUR_ASN_ITEM\(.+\)$/)
+  if (m) return m[0]
+  const k = (v) => `'${str(v).replace(/'/g, "''")}'`
+  return `/ZP_PUR_ASN_ITEM(Companycode=${k(d.Companycode)},Suppliercode=${k(d.Suppliercode)},Asnnumber=${k(d.Asnnumber)},Asnitem=${k(d.Asnitem)})`
+}
+
+const headKeyPath = (asn, invoice = asn.invoice) => {
+  const k = (v) => `'${str(v).replace(/'/g, "''")}'`
+  return `/ZP_PUR_ASN_HEAD(Invoice=${k(invoice)},Companycode=${k(asn.companyCode)},Suppliercode=${k(asn.supplierCode)},Asnnumber=${k(asn.asnNum)})`
+}
+
+const toODataDate = (iso) => {
+  const t = sapDateToIso(iso)
+  return t ? `/Date(${Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10))})/` : null
+}
+
+async function sendJson(method, path, csrfToken, body) {
+  const res = await fetch(`${ODATA_BASE}${path}`, {
+    method,
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': csrfToken,
+      ...(method === 'MERGE' ? { 'If-Match': '*' } : {}),
+      Loginid: authConfig.loginId,
+      Logintype: authConfig.loginType,
+    },
+    credentials: 'include',
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`${method} ${path.split('(')[0]} failed (${res.status})${text ? `: ${text.slice(0, 300)}` : ''}`)
+  }
+}
+
+const fmtQty = (n) => String(Number(Math.max(0, n).toFixed(3)))
+
+/**
+ * Writes the head of a draft ASN. Invoice number is part of the ZP_PUR_ASN_HEAD key, so a
+ * changed invoice number creates the head under the new key and removes the old one.
+ * confirm = true also turns the draft into a saved/confirmed ASN (Isdraft '', Issaved 'X').
+ */
+async function writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, invoiceValue, confirm }) {
+  const missing = ['invoice', 'companyCode', 'supplierCode', 'asnNum'].filter((k) => !str(asn[k]))
+  if (missing.length) throw new Error(`Missing ASN key fields (${missing.join(', ')}). Cannot update this ASN.`)
+
+  const csrfToken = await fetchCsrfToken()
+  const newInvoice = str(invoiceNumber) || str(asn.invoice)
+  const fields = {
+    Invoiceamount: Number(invoiceAmount).toFixed(2),
+    Invoicevalue: Number(invoiceValue).toFixed(2),
+  }
+  const odataDate = toODataDate(invoiceDate)
+  if (odataDate) fields.Invoicedate = odataDate
+
+  if (newInvoice === str(asn.invoice)) {
+    await sendJson('MERGE', headKeyPath(asn), csrfToken, confirm ? { ...fields, Isdraft: '', Issaved: 'X' } : fields)
+    return
+  }
+
+  // Re-key: new head first, then remove the old one (roll back if that is not possible)
+  await sendJson('POST', '/ZP_PUR_ASN_HEAD', csrfToken, {
+    Invoice: newInvoice,
+    Companycode: str(asn.companyCode),
+    Suppliercode: str(asn.supplierCode),
+    Asnnumber: str(asn.asnNum),
+    Purchaseorder: str(asn.purchaseOrder),
+    Plant: str(asn.plant),
+    ...fields,
+    Isdraft: confirm ? '' : 'X',
+  })
+  try {
+    await sendJson('DELETE', headKeyPath(asn), csrfToken)
+  } catch (err) {
+    await sendJson('DELETE', headKeyPath(asn, newInvoice), csrfToken).catch(() => {})
+    throw new Error(`The invoice number of this draft could not be changed: ${err.message}`)
+  }
+  if (confirm) await sendJson('MERGE', headKeyPath(asn, newInvoice), csrfToken, { Issaved: 'X' })
+}
+
 export const asnApi = {
   /**
-   * List ASNs from ZP_PUR_ASN_HEAD with mock fallback
+   * List ASNs from ZP_PUR_ASN_HEAD (live backend data only)
    */
   async listAsns({ search = '', plants = [] } = {}) {
     let rows = []
-    let fetchError = null
 
     try {
       const json = await odataGet('/ZP_PUR_ASN_HEAD?$format=json')
@@ -395,60 +489,8 @@ export const asnApi = {
         })
       }
     } catch (err) {
-      fetchError = err
-      console.warn('[ASN] Live ZP_PUR_ASN_HEAD fetch failed, attempting mock fallback:', err.message)
-    }
-
-    // Fallback to mock if OData returned empty or failed
-    if (rows.length === 0) {
-      await new Promise(r => setTimeout(r, 200))
-      rows = [...mockAsnList].map((m, idx) => ({
-        ...m,
-        id: m.id || `ASN-MOCK-${idx + 1}`,
-        asnNum: m.id,
-        displayTitle: m.id,
-        invoice: `INV-${m.id}`,
-        companyCode: m.companyCode || '1810',
-        companyCodeName: m.companyCodeName || 'IN Company Code',
-        supplierCode: m.supplierCode || '18300010',
-        supplierName: m.supplierName || 'Kunstocom (India) Ltd',
-        supplierLocation: m.supplierLocation || 'Neemrana',
-        purchaseOrder: m.baseDocument.replace(/^PO/, ''),
-        invoiceValue: m.amount * 0.85,
-        generalData: {
-          supplierInvoice: `INV-${m.id}`,
-          baseDocument: m.baseDocument,
-          purchaseOrder: m.baseDocument.replace(/^PO/, ''),
-          invoiceAmount: m.amount,
-          invoiceValue: m.amount * 0.85,
-          invoiceDate: m.date,
-          companyCode: m.companyCode || '1810',
-          companyCodeName: m.companyCodeName || 'IN Company Code',
-          supplierCode: m.supplierCode || '18300010',
-          supplierName: m.supplierName || 'Kunstocom (India) Ltd',
-          plant: m.plant,
-        },
-        shipment: {
-          trackingNo: `TRK-${m.id}`,
-          driverName: 'Ramesh Kumar',
-          contactNumber: '9876543210',
-          transporterName: 'SafeRoad Logistics',
-          transportMode: 'By Road',
-          vehicleRegNo: 'RJ14AB1234',
-          creationDate: m.date,
-          creationTime: '10:00:00',
-        },
-        items: [],
-        taxSummary: {
-          taxableValue: m.amount * 0.85,
-          igst: 0,
-          cgst: m.amount * 0.075,
-          sgstUtgst: m.amount * 0.075,
-          unPlannedCost: 0,
-          totalAmount: m.amount,
-        },
-        attachments: [],
-      }))
+      // No mock fallback: surface the failure to the UI
+      throw err
     }
 
 // Resolve missing plant information from the PO item CDS
@@ -606,54 +648,8 @@ if (poNo) {
       }
     }
 
-    // If live header not found, fallback to mock details
-    if (!headerObj) {
-      const mock = getMockAsnDetail(id)
-      headerObj = {
-        ...mock,
-        asnNum: mock.asnNum || id,
-        companyCode: '1810',
-        supplierCode: '18300010',
-        purchaseOrder: (mock.generalData?.baseDocument || '').replace(/^PO/, ''),
-        invoice: mock.generalData?.supplierInvoice || '',
-        invoiceValue: mock.taxSummary?.taxableValue || mock.generalData?.invoiceAmount || 0,
-        amount: mock.generalData?.invoiceAmount || mock.taxSummary?.totalAmount || 0,
-        plant: mock.plant || '1810',
-        plantName: mock.plantName || 'IN Plant',
-        generalData: {
-          ...mock.generalData,
-          companyCode: '1810',
-          supplierCode: '18300010',
-          plant: mock.plant || '1810',
-          invoiceValue: mock.taxSummary?.taxableValue || mock.generalData?.invoiceAmount || 0,
-        },
-      }
-      if (mock.items && mock.items.length > 0) {
-        itemRows = mock.items.map(it => ({
-          ...it,
-          poItem: it.itemNo,
-          scheduleItem: '1',
-          storageLocation: 'RM02',
-          poQty: it.quantity,
-          confirmedQty: it.quantity,
-          deliveredQty: 0,
-          asnCreatedQty: 0,
-          asnAvlQty: it.quantity,
-          vendorReturnQty: 0,
-          shortGrnQty: 0,
-          netPrice: it.amount / (it.quantity || 1),
-          supplierNetPrice: it.amount / (it.quantity || 1),
-          spq: '41.000',
-          pdirNo: '',
-          packagingType: 'Trolley',
-          packingQty: 1,
-          attachmentId: '',
-          filename: '',
-          mimetype: '',
-          filecontent: '',
-        }))
-      }
-    }
+    // No header found in the backend: nothing to show (no mock details)
+    if (!headerObj) return null
 
 // Resolve plant for the selected ASN using its Purchase Order
 if (
@@ -687,19 +683,6 @@ if (
     const extractedAtts = extractAttachmentsFromItems(itemRows, id)
     if (extractedAtts.length > 0) {
       headerObj.attachments = extractedAtts
-    } else if (headerObj.attachments?.length === 0) {
-      // Provide standard fallback invoice document for download preview
-      headerObj.attachments = [
-        {
-          id: `att-${id}-inv`,
-          name: `Invoice_${headerObj.generalData?.supplierInvoice || id}.pdf`,
-          type: 'PDF',
-          mime: 'application/pdf',
-          content: '',
-          itemNo: '10',
-          material: itemRows[0]?.materialCode || 'RM013',
-        },
-      ]
     }
 
         // 4. Compute Tax Summary from item rows
@@ -735,20 +718,12 @@ if (
         triggerDownload(blob, name)
         return
       } catch (err) {
-        console.warn('[ASN] Content decoding failed, creating dummy preview blob:', err)
+        console.warn('[ASN] Content decoding failed:', err)
       }
     }
 
-    // 2. Fallback: generate a printable sample PDF blob for instant preview/download
-    try {
-      const sampleBlob = new Blob([
-        `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R/Resources<<>>>>endobj\nxref\n0 4\n0000000000 65535 f\n0000000010 00000 n\n0000000060 00000 n\n0000000115 00000 n\ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n200\n%%EOF`
-      ], { type: mime || 'application/pdf' })
-      triggerDownload(sampleBlob, name || `Document_${asnNum}.pdf`)
-    } catch (err) {
-      console.error('[ASN] Download trigger failed:', err)
-      alert(`Could not download "${name}".`)
-    }
+    // No content returned by the backend for this attachment
+    throw new Error(`"${name}" has no downloadable content.`)
   },
 
   async printAsn(id) {
@@ -912,6 +887,77 @@ async cancelAsn(id) {
 
   return { success: true, id }
 },
+
+  /**
+   * Save changes made in Edit ASN to a draft. `items` = [{ itemNo, avlAsnQty }] for every row;
+   * only rows whose quantity changed are written. Quantity-dependent fields are recalculated
+   * from the values already stored on the item (same fields the Create ASN save writes).
+   */
+  async updateDraft({ asn, invoiceNumber, invoiceDate, items }) {
+    const csrfToken = await fetchCsrfToken()
+    let invoiceValue = 0
+    let invoiceAmount = 0
+
+    for (const edit of items) {
+      const it = (asn.items || []).find((x) => x.itemNo === edit.itemNo)
+      if (!it) continue
+      const oldQty = Number(it.asnAvlQty) || 0
+      const newQty = Number(edit.avlAsnQty) || 0
+      const ratio = oldQty > 0 ? newQty / oldQty : 1
+      const price = Number(it.supplierNetPrice || it.netPrice) || 0
+      const tax = (v) => (Number(v) || 0) * ratio
+      invoiceValue += newQty * price
+      invoiceAmount += newQty * price + tax(it.igst) + tax(it.cgst) + tax(it.sgstUtgst)
+
+      if (newQty !== oldQty) {
+        await sendJson('MERGE', it.itemKeyPath, csrfToken, {
+          Asnavlqty: fmtQty(newQty),
+          Remainingasnqty: fmtQty((Number(it.confirmedQty) || 0) - ((Number(it.asnCreatedQty) || 0) + newQty)),
+          Igst: tax(it.igst).toFixed(2),
+          Cgst: tax(it.cgst).toFixed(2),
+          Sgst: tax(it.sgstUtgst).toFixed(2),
+        })
+      }
+    }
+
+    await writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, invoiceValue, confirm: false })
+    _cachedAsns.delete(asn.id)
+    return { success: true }
+  },
+
+  /** Confirm a draft ASN from the listing (Invoice Number + Invoice Date are asked in the dialog). */
+  async confirmDraft({ asn, invoiceNumber, invoiceDate }) {
+    await writeDraftHead({
+      asn,
+      invoiceNumber,
+      invoiceDate,
+      invoiceAmount: asn.amount,
+      invoiceValue: asn.invoiceValue || asn.amount,
+      confirm: true,
+    })
+    _cachedAsns.delete(asn.id)
+    return { success: true }
+  },
+
+  /** Upload one attachment to the ASN (same AsnAttachementSet call Create ASN uses). */
+  async uploadAttachment({ asnNum, fisYear, file }) {
+    const csrfToken = await fetchCsrfToken()
+    const res = await fetch(`${ODATA_BASE}/AsnAttachementSet`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        Accept: 'application/json',
+        'X-CSRF-Token': csrfToken,
+        slug: `${asnNum}/${fisYear}/${file.name}`,
+        AsnNum: asnNum,
+        FisYear: fisYear,
+      },
+      body: await file.arrayBuffer(),
+      credentials: 'include',
+    })
+    if (!res.ok) throw new Error(`Upload of "${file.name}" failed (${res.status})`)
+    return { success: true }
+  },
 }
 
 function decodeContentToBlob(raw, mime = 'application/octet-stream') {

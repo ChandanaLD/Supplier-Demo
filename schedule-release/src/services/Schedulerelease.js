@@ -1,24 +1,17 @@
 // ═══════════════════════════════════════════════════════════════
 // Schedule Release API
-//   Live (deployed build)  → ABAP OData via the approuter (/sap/...)
-//   Mock (npm run dev)     → SchedulereleaseMock.js
-//   Override with VITE_USE_MOCK=true / false in .env
+//   Live ABAP OData via the approuter (/sap/...) — no mock data
 //
 //   ZCDS_SCHDULEAGR_HEAD   → sidebar (one row per agreement)
 //   ZCDS_SCHDULEAGR_ITEM   → items of the selected agreement
 //   ZCDS_SCHEDULEAGR_SCH   → schedule lines
 //   ZP_SCH_AGREEMENT       → item-level confirmation status (read + POST)
 // ═══════════════════════════════════════════════════════════════
-import { mockScheduleReleaseApi } from './SchedulereleaseMock.js'
-import { sapDateDisplay } from './Mockdata.js'
 import {
-  odataGet, odataPost, fetchConfirmedItems, postAsnCreate, ZP_SCH_ENTITY,
+  odataGet, sapDateDisplay, odataPost, fetchConfirmedItems, postAsnCreate, ZP_SCH_ENTITY,
   q, toSap8, num, str, sameItem, item4,
 } from './sapOData.js'
 import { buildAsnPayloadSR } from './Createasnsch.js'
-
-const flag = import.meta.env.VITE_USE_MOCK
-export const USE_MOCK = flag ? flag === 'true' : import.meta.env.DEV
 
 const HEAD = 'ZCDS_SCHDULEAGR_HEAD'
 const ITEM = 'ZCDS_SCHDULEAGR_ITEM'
@@ -306,5 +299,5 @@ const liveApi = {
   },
 }
 
-export const scheduleReleaseApi = USE_MOCK ? mockScheduleReleaseApi : liveApi
+export const scheduleReleaseApi = liveApi
 export default scheduleReleaseApi

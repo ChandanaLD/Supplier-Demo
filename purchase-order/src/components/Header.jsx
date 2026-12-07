@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 export default function Header({
-  companyCode = '1000',
+  companyCode = '',
   supplierName = '',
   supplierLocation = '',
   onBack,
@@ -9,7 +9,7 @@ export default function Header({
   const [detailsOpen, setDetailsOpen] = useState(false)
 
   // Extract short company code tag (e.g. "1810" from "1810 (IN Company Code)" or just "1810")
-  const shortCompany = String(companyCode || '').split(/[\s(]/)[0] || '1000'
+  const shortCompany = String(companyCode || '').split(/[\s(]/)[0] || ''
 
   return (
     <header className="bg-white border-b border-[#e5e5e5] select-none flex-shrink-0">

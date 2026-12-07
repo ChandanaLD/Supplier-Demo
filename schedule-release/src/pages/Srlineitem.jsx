@@ -45,7 +45,7 @@ export default function SRlineitem() {
 
   const currentCompany = agreement?.companyCode
     ? `${agreement.companyCode}${agreement.companyCodeName ? ` (${agreement.companyCodeName})` : ''}`
-    : '1810'
+    : ''
 
   const currentSupplier = agreement?.vendorName
     ? `${agreement.vendorName}${agreement.vendorNo && !agreement.vendorName.includes(agreement.vendorNo) ? ` (${agreement.vendorNo})` : ''}`

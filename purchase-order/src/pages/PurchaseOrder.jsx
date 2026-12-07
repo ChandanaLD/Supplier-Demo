@@ -777,7 +777,7 @@ export default function PurchaseOrder() {
       supplierName={currentSupplier}
       supplierLocation={currentLocation}
     >
-      <div className="bg-[#f5f6f7] min-h-[calc(100vh-64px)]">
+      <div className="bg-[#f5f6f7] h-full">
         {showF4 && (
           <F4SupplierPicker
             onClose={() => setShowF4(false)}
@@ -793,7 +793,7 @@ export default function PurchaseOrder() {
         )}
 
         {!showConfirmView && (
-          <div className="flex" style={{ minHeight: 'calc(100vh - 64px)' }}>
+          <div className="flex h-full">
 
             {mobileSidebarOpen && (
               <div className="fixed inset-0 bg-black/40 z-40 md:hidden" onClick={() => setMobileSidebarOpen(false)}/>
@@ -814,11 +814,11 @@ export default function PurchaseOrder() {
             </aside>
 
             <aside data-sidebar
-              className="hidden md:flex overflow-hidden flex-col bg-white border-r border-[#e5e5e5] flex-shrink-0 min-h-full w-[300px] lg:w-[340px]">
+              className="hidden md:flex overflow-hidden flex-col bg-white border-r border-[#e5e5e5] flex-shrink-0 h-full w-[300px] lg:w-[340px]">
               <SidebarContent {...sidebarProps}/>
             </aside>
 
-            <main className="flex-1 bg-white overflow-hidden flex flex-col min-w-0">
+            <main className="flex-1 bg-white overflow-y-auto h-full flex flex-col min-w-0">
               {detailLoading && (
                 <div className="flex-1 flex items-center justify-center py-20">
                   <div className="w-10 h-10 border-2 border-[#0a6ed1] border-t-transparent rounded-full animate-spin"/>

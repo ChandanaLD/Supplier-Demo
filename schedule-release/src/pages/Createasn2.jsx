@@ -4,10 +4,6 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import PageLayout from '../layouts/Pagelayout.jsx'
 import { createAsnApi, uploadAllAttachments } from '../services/Createasnsch.js'
 
-// Used only when this page is opened directly (no router state), so it still renders in mock mode.
-// Matches an agreement in services/.../mockData.js that has confirmed lines.
-const MOCK_FALLBACK_AGREEMENT = { id: '5500012345', plant: '1001' }
-
 // ─── CONSTANTS ──────────────────────────────────────────────────
 const ALLOWED_EXTENSIONS = ['pdf', 'xls', 'xlsx']
 const ALLOWED_MIME_TYPES = [
@@ -21,29 +17,14 @@ const isAllowedFile = (file) => {
 }
 
 const PACKAGING_TYPES = [
-  'HDPE Bags',
-  'Jumbo Bags (FIBC)',
-  'Corrugated Boxes',
-  'Plastic Trays',
-  'ESD Trays',
-  'Thermoformed Trays',
-  'Plastic Crates',
-  'Foldable Plastic Crates',
-  'Tote Boxes',
-  'Bin Boxes',
+  'Corrugated Box',
   'Wooden Crates',
-  'Steel Crates',
-  'Foam-lined Crates',
+  'Plastic Trays',
+  'HDPE Bags',
   'Steel Pallets',
   'Wooden Pallets',
-  'Drums',
-  'Barrels',
-  'IBC Containers',
-  'Metal Racks',
-  'A-frame Racks',
-  'Coil Cradles',
-  'Polybags',
-  'Partition Boxes',
+  'Tote Boxes',
+  'ESD Trays',
 ]
 
 // Fields the user can edit — preserved across re-fetches (module scope: no re-creation per render)
@@ -530,7 +511,7 @@ function AttachmentsPanel({ generalAttachments, pdirAttachments, onUpload, onRem
 export default function CreateASN2({ agreement: propAgreement }) {
   const navigate = useNavigate()
   const location = useLocation()
-  const agreement = location.state?.agreement || propAgreement || MOCK_FALLBACK_AGREEMENT
+  const agreement = location.state?.agreement || propAgreement || null
 
   // Top circular tab: 'info' | 'attachments'
   const [activeTab, setActiveTab] = useState('info')
@@ -699,7 +680,6 @@ export default function CreateASN2({ agreement: propAgreement }) {
     const errors = []
     if (selectedItemNos.length === 0) errors.push('Select at least one item to create ASN.')
     if (!invoiceNumber) errors.push('Invoice Number is required.')
-    if (generalAttachments.length === 0) errors.push('At least one General Attachment is required.')
 
     selectedItems.forEach(it => {
       const tag = `Item ${it.ebelp} / Sch ${it.schLine} (${it.materialNumber})`
@@ -726,6 +706,11 @@ export default function CreateASN2({ agreement: propAgreement }) {
   }
 
   const handleCreate = () => {
+    // At least one attachment (general or PDIR) is mandatory before the ASN is created
+    if (generalAttachments.length + pdirAttachments.length === 0) {
+      setModal({ kind: 'error', title: 'Error', message: 'Atleast One attachment is required', primaryLabel: 'Close', onPrimary: () => setModal(null) })
+      return
+    }
     const errors = validateBeforeCreate()
     if (errors.length > 0) {
       setModal({ kind: 'error', title: 'Cannot create ASN', message: 'Please resolve the following issues and try again:', details: (<ul className="list-disc pl-5 space-y-1">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>), primaryLabel: 'OK', onPrimary: () => setModal(null) })
@@ -735,7 +720,7 @@ export default function CreateASN2({ agreement: propAgreement }) {
       kind: 'confirm', title: 'Create ASN?', message: 'Please review the details below before submitting.',
       details: (
         <div className="space-y-1.5">
-          <div className="flex justify-between gap-3"><span className="text-[#6a6d70]">Agreement</span><strong>{agreement.id}</strong></div>
+          <div className="flex justify-between gap-3"><span className="text-[#6a6d70]">Agreement</span><strong>{agreement?.id}</strong></div>
           <div className="flex justify-between gap-3"><span className="text-[#6a6d70]">Invoice Number</span><strong className="break-all text-right">{invoiceNumber}</strong></div>
           <div className="flex justify-between gap-3"><span className="text-[#6a6d70]">Invoice Amount</span><strong>₹ {invoiceAmount || invoiceValueVendor}</strong></div>
           <div className="flex justify-between gap-3"><span className="text-[#6a6d70]">Invoice Value (Vendor)</span><strong>₹ {invoiceValueVendor}</strong></div>
@@ -763,7 +748,23 @@ export default function CreateASN2({ agreement: propAgreement }) {
             items: selectedItems,
           })
       recoveryRef.current = null
-      // ... rest of the try block unchanged (attachments upload + success modal)
+
+      // Attachments are uploaded against the new ASN number
+      let uploadNote = ''
+      try {
+        const up = await uploadAllAttachments({ asnNum: result.asnNum, fisYear: result.fisYear, generalAttachments, pdirAttachments })
+        if (up.failed.length) uploadNote = ` Attachment upload failed for: ${up.failed.map((f) => f.name).join(', ')}.`
+      } catch (upErr) {
+        uploadNote = ` Attachment upload failed: ${upErr.message}.`
+      }
+
+      setModal({
+        kind: uploadNote ? 'warning' : 'success',
+        title: uploadNote ? 'ASN created — action needed' : 'ASN Created Successfully!',
+        message: `${result.message}${uploadNote}`,
+        primaryLabel: 'Back to Schedule Release',
+        onPrimary: () => { setModal(null); navigate(-1) },
+      })
     } catch (err) {
       if (err.asnNumber) {
         recoveryRef.current = { scheduleNo: agreement.id, vendor: err.vendor, rows: err.remaining, asnNum: err.asnNumber, fisYear: err.fisYear }
@@ -793,14 +794,23 @@ export default function CreateASN2({ agreement: propAgreement }) {
     setTaxPopup(taxPopup?.item?.itemNo === item.itemNo ? null : { item, rect: r })
   }
 
+  // Header strip (company / supplier / location): same mapping as the Schedule Release list page
+  const currentCompany = agreement
+    ? `${agreement.companyCode || ''}${agreement.companyCodeName ? ` (${agreement.companyCodeName})` : ''}`
+    : undefined
+  const currentSupplier = agreement
+    ? (agreement.vendor ? `${agreement.vendor}${agreement.vendorNo && !agreement.vendor.includes(agreement.vendorNo) ? ` (${agreement.vendorNo})` : ''}` : agreement.vendorNo)
+    : undefined
+  const currentLocation = agreement?.vendorAddress || (agreement?.plantName ? `${agreement.plantName}${agreement.plant ? ` (${agreement.plant})` : ''}` : (agreement?.plant || ''))
+
   const TABLE_COLS = 19
   const cellInput = 'h-8 px-2 text-[13px] border rounded bg-white outline-none focus:border-[#0a6ed1]'
 
   return (
     <PageLayout
-      companyCode={agreement?.companyCode || agreement?.companyName}
-      supplierName={agreement?.vendorName || agreement?.vendor}
-      supplierLocation={agreement?.plantName || agreement?.plant}
+      companyCode={currentCompany}
+      supplierName={currentSupplier}
+      supplierLocation={currentLocation}
       onBack={() => navigate(-1)}
     >
       <style>{`

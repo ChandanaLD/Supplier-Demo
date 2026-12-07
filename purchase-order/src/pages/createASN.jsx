@@ -437,7 +437,9 @@ export default function CreateASN() {
   const location = useLocation()
 
   const agreementFromState = location.state?.agreement
-  const poNo = agreementFromState?.poNo || agreementFromState?.id || location.state?.poNo || '7000037175'
+  // Fallback to ?poNo=... so a page refresh (router state is lost) still loads the items
+  const queryPoNo = new URLSearchParams(location.search).get('poNo') || ''
+  const poNo = agreementFromState?.poNo || agreementFromState?.id || location.state?.poNo || queryPoNo
   const plantDesc = agreementFromState?.plantDesc || '-'
 
   // Top circular tab: 'info' | 'attachments'
@@ -459,7 +461,8 @@ export default function CreateASN() {
   const [pdirRefs, setPdirRefs] = useState([])
   // Selection is tracked by rowId (unique per item + schedule line)
   const [selectedRowIds, setSelectedRowIds] = useState([])
-  const [draftSaved, setDraftSaved] = useState(null)
+  // Mandatory attachment error dialog
+  const [attachmentError, setAttachmentError] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -488,10 +491,16 @@ export default function CreateASN() {
 
     createAsnService
       .getCreateAsnPageData(poNo)
-      .then(({ header: fetchedHeader, items: fetchedItems, pdirRefs: fetchedPdir }) => {
+      .then(({ header: fetchedHeader, items: fetchedItems, pdirRefs: fetchedPdir, warning }) => {
         if (cancelled) return
-        setHeader(prev => ({ ...(prev || {}), ...(fetchedHeader || {}) }))
+        // Merge only non-empty header values: an empty fetched value (e.g. companyCode '' when the
+        // header view returned nothing) must not wipe the values passed in from the PO list.
+        const nonEmpty = Object.fromEntries(
+          Object.entries(fetchedHeader || {}).filter(([, v]) => v !== '' && v != null)
+        )
+        setHeader((prev) => ({ ...(prev || {}), ...nonEmpty }))
         setItems(fetchedItems || [])
+        if (warning) setError(warning)
         // Safely extract string options for PDIR dropdown to avoid [object Object] render bug
         const safePdirs = (fetchedPdir || []).map((p) => {
           if (typeof p === 'string') return { value: p, label: p }
@@ -606,7 +615,8 @@ export default function CreateASN() {
   // Create ASN Submission (Save or Save as Draft)
   // Order: ZHTTP_ASN_CREATE (STATUS=SUCCESS + ASN number) → ZP_PUR_ASN_HEAD/ITEM → attachments → success dialog.
   // The lines are already confirmed in ZP_PO_CONFIRM, so nothing is written there from this page.
-    const handleSubmitAsn = async (isDraft = false) => {
+  // Drafts (Isdraft = 'X') and saved ASNs are listed in the Advance Shipment Notes application, never on this page.
+  const handleSubmitAsn = async (isDraft = false) => {
     if (inFlight.current) return
     if (selectedRowIds.length === 0) {
       alert('Please select at least one item from the table.')
@@ -626,7 +636,13 @@ export default function CreateASN() {
       return
     }
 
-    if (!agreementFromState && !location.state?.poNo) {
+    // At least one attachment is mandatory before the ASN is submitted
+    if (!isDraft && generalAttachments.length + pdirAttachments.length === 0) {
+      setAttachmentError(true)
+      return
+    }
+
+    if (!poNo) {
       alert('Open this page from a Purchase Order to create an ASN.')
       return
     }
@@ -649,7 +665,6 @@ export default function CreateASN() {
       const warnings = []
 
       // 2. ZP_PUR_ASN_HEAD / ZP_PUR_ASN_ITEM (+ Issaved = 'X' on normal saves)
-      let persistFailed = false
       try {
         await saveAsnToOData({
           asnNumber: res.AsnNum,
@@ -660,7 +675,6 @@ export default function CreateASN() {
           isDraft,
         })
       } catch (odataErr) {
-        persistFailed = true
         console.error('[ASN] OData save failed:', odataErr)
         setSaveFailed({
           asnNum: res.AsnNum,
@@ -677,12 +691,15 @@ export default function CreateASN() {
       // 3. Attachments
       if (generalAttachments.length > 0 || pdirAttachments.length > 0) {
         try {
-          await uploadAllAttachments({
+          const up = await uploadAllAttachments({
             asnNum: res.AsnNum,
             fisYear: res.FisYear,
             generalAttachments,
             pdirAttachments,
           })
+          if (up?.failed?.length) {
+            warnings.push(`Attachment upload failed for: ${up.failed.map((f) => f.name).join(', ')}`)
+          }
         } catch (upErr) {
           console.error('[ASN] Attachment upload failed:', upErr)
           warnings.push(`Attachment upload failed: ${upErr.message}`)
@@ -693,18 +710,14 @@ export default function CreateASN() {
         setSaveWarning(`ASN ${res.AsnNum} was created, but: ${warnings.join(' | ')}`)
       }
 
-      // 4. A clean draft only turns the button green.
-      //    A normal save, or anything needing attention, opens the dialog.
-      if (isDraft) setDraftSaved({ asnNum: res.AsnNum })
-      if (!isDraft || persistFailed || warnings.length) {
-        setSuccessModal({
-          asnNum: res.AsnNum,
-          poNo: res.Po_No || poNo,
-          invoiceNum: res.InvoiceNum || invoiceNumber,
-          count: selectedItems.length,
-          isDraft,
-        })
-      }
+      // 4. Drafts are listed in the Advance Shipment Notes application, not on this page.
+      setSuccessModal({
+        asnNum: res.AsnNum,
+        poNo: res.Po_No || poNo,
+        invoiceNum: res.InvoiceNum || invoiceNumber,
+        count: selectedItems.length,
+        isDraft,
+      })
     } catch (err) {
       alert('Failed to save ASN: ' + err.message)
     } finally {
@@ -719,7 +732,7 @@ export default function CreateASN() {
     inFlight.current = true
     setSubmitting(true)
     try {
-        await saveAsnToOData({
+      await saveAsnToOData({
         asnNumber: saveFailed.asnNum,
         poNo,
         invoice: saveFailed.invoice,
@@ -759,6 +772,11 @@ export default function CreateASN() {
       supplierName={currentSupplier}
       supplierLocation={currentLocation}
     >
+      <style>{`
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        .anim-fade { animation: fadeIn 0.35s ease-out both; }
+      `}</style>
+
       <div className="bg-[#f5f6f7] min-h-[calc(100vh-84px)] flex flex-col">
         {/* Top Header Strip with Back Button, Centered Title, and Action Buttons */}
         <div className="relative flex flex-wrap items-center justify-between px-3 sm:px-6 py-2.5 border-b border-[#e5e7eb] bg-white gap-2">
@@ -784,39 +802,29 @@ export default function CreateASN() {
           {/* Action buttons on right (Save as Draft & Save) */}
           <div className="flex items-center gap-2 z-10 ml-auto sm:ml-0">
             <button
-            type="button"
-            onClick={() => handleSubmitAsn(true)}
-            disabled={submitting || !!draftSaved}
-            className={`flex items-center gap-1.5 px-3 h-8 text-[12px] sm:text-[13px] font-bold rounded transition-all ${
-              draftSaved
-                ? 'bg-[#16a34a] text-white cursor-default'
-                : 'bg-[#fee2e2] text-[#b91c1c] hover:bg-[#fecaca] disabled:opacity-50 cursor-pointer'
-            }`}
-          >
-            {draftSaved ? (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            ) : (
+              type="button"
+              onClick={() => handleSubmitAsn(true)}
+              disabled={submitting}
+              className="flex items-center gap-1.5 px-3 h-8 text-[12px] sm:text-[13px] font-bold rounded transition-all bg-[#fee2e2] text-[#b91c1c] hover:bg-[#fecaca] disabled:opacity-50 cursor-pointer"
+            >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
               </svg>
-            )}
-            {draftSaved ? 'Draft Saved' : 'Save as Draft'}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSubmitAsn(false)}
-            disabled={submitting || !!draftSaved}
-            className="flex items-center gap-1.5 px-3.5 h-8 bg-[#0a6ed1] text-white text-[12px] sm:text-[13px] font-bold rounded hover:bg-[#085caf] transition-all shadow-sm disabled:opacity-50 cursor-pointer"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-              <polyline points="17 21 17 13 7 13 7 21" />
-              <polyline points="7 3 7 8 15 8" />
-            </svg>
-            Save
-          </button>
+              Save as Draft
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSubmitAsn(false)}
+              disabled={submitting}
+              className="flex items-center gap-1.5 px-3.5 h-8 bg-[#0a6ed1] text-white text-[12px] sm:text-[13px] font-bold rounded hover:bg-[#085caf] transition-all shadow-sm disabled:opacity-50 cursor-pointer"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                <polyline points="17 21 17 13 7 13 7 21" />
+                <polyline points="7 3 7 8 15 8" />
+              </svg>
+              Save
+            </button>
           </div>
         </div>
 
@@ -827,14 +835,6 @@ export default function CreateASN() {
           </h2>
           <div className="text-[12px] sm:text-[13px] text-[#4b5563] mt-0.5">
             Plant :{plantDesc}
-            {draftSaved && (
-              <div className="mt-2 inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#15803d]">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                Draft saved — ASN {draftSaved.asnNum}
-              </div>
-            )}
           </div>
         </div>
 
@@ -1001,7 +1001,7 @@ export default function CreateASN() {
 
         {/* TAB 1: ASN ITEMS TABLE */}
         {activeTab === 'info' && (
-          <div className="flex-1 flex flex-col px-3 sm:px-6 pt-2 pb-6 min-h-0 min-w-0">
+          <div className="flex-1 flex flex-col px-3 sm:px-6 pt-2 pb-6 min-w-0">
             {/* Filter Bar */}
             <div className="bg-white border border-[#e5e5e5] rounded-xl p-3 sm:px-5 sm:py-3 mb-4 shadow-sm flex flex-wrap items-end gap-3 sm:gap-4">
               {/* Shipment From Date */}
@@ -1030,7 +1030,7 @@ export default function CreateASN() {
                 </div>
               </div>
 
-              {/* Go Button */}
+              {/* Go Button (filters are applied live; Go is kept for layout parity) */}
               <button
                 type="button"
                 className="h-8 px-4 bg-[#0a6ed1] text-white text-[13px] font-semibold rounded-lg hover:bg-[#085caf] transition-all cursor-pointer"
@@ -1078,9 +1078,10 @@ export default function CreateASN() {
               </div>
             )}
 
-            {/* Main Horizontal Scrollable Table (20 Columns) */}
-            <div className="bg-white border border-[#e5e5e5] rounded-xl shadow-sm overflow-hidden flex-1 flex flex-col min-h-0 min-w-0">
-              <div className="overflow-x-auto overflow-y-auto flex-1 w-full">
+            {/* Main Horizontal Scrollable Table (20 Columns).
+                Fixed minimum height: the card must never collapse to 0px inside the page layout. */}
+            <div className="bg-white border border-[#e5e5e5] rounded-xl shadow-sm overflow-hidden flex flex-col min-w-0 min-h-[360px]">
+              <div className="overflow-x-auto overflow-y-auto w-full max-h-[calc(100vh-200px)]">
                 <table className="w-full text-left text-[13px] border-collapse" style={{ minWidth: 1750 }}>
                   <thead className="sticky top-0 bg-[#f9fafb] z-10 border-b border-[#e5e5e5]">
                     <tr className="text-[#1f2937] font-bold whitespace-nowrap">
@@ -1117,7 +1118,7 @@ export default function CreateASN() {
                     {loading ? (
                       <tr>
                         <td colSpan={20} className="py-20 text-center text-[#6b7280]">
-                          <div className="w-8 h-8 border-3 border-[#0a6ed1] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+                          <div className="w-8 h-8 border-2 border-[#0a6ed1] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                           Loading ASN items…
                         </td>
                       </tr>
@@ -1276,6 +1277,7 @@ export default function CreateASN() {
                                 onChange={(e) => updateItem(item.rowId, 'packingMaterialType', e.target.value)}
                                 className="h-8 px-2 text-[13px] border border-[#d1d5db] rounded bg-white outline-none focus:border-[#0a6ed1]"
                               >
+                                <option value="">Select</option>
                                 {PACKAGING_TYPES.map((pt) => (
                                   <option key={pt} value={pt}>
                                     {pt}
@@ -1337,17 +1339,17 @@ export default function CreateASN() {
 
         {/* TAB 2: ATTACHMENTS */}
         {activeTab === 'attachments' && (
-          <div className="flex-1 bg-white p-3 sm:p-6 min-h-0 min-w-0">
+          <div className="flex-1 bg-white p-3 sm:p-6 min-w-0">
             <AttachmentsPanel
               generalAttachments={generalAttachments}
               pdirAttachments={pdirAttachments}
               onUpload={(att) => {
-                if (att.kind === 'general') setGeneralAttachments([...generalAttachments, att])
-                else setPdirAttachments([...pdirAttachments, att])
+                if (att.kind === 'general') setGeneralAttachments((prev) => [...prev, att])
+                else setPdirAttachments((prev) => [...prev, att])
               }}
               onRemove={(id, kind) => {
-                if (kind === 'general') setGeneralAttachments(generalAttachments.filter((a) => a.id !== id))
-                else setPdirAttachments(pdirAttachments.filter((a) => a.id !== id))
+                if (kind === 'general') setGeneralAttachments((prev) => prev.filter((a) => a.id !== id))
+                else setPdirAttachments((prev) => prev.filter((a) => a.id !== id))
               }}
             />
           </div>
@@ -1368,7 +1370,7 @@ export default function CreateASN() {
           className="fixed inset-0 z-50 flex items-center justify-center px-4"
           style={{ background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(2px)' }}
         >
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[460px] p-6 text-center animate-in fade-in zoom-in duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[460px] p-6 text-center anim-fade">
             <div className="w-14 h-14 bg-[#dcfce7] text-[#16a34a] rounded-full flex items-center justify-center mx-auto mb-4">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="20 6 9 17 4 12" />
@@ -1381,7 +1383,7 @@ export default function CreateASN() {
             </h3>
             <p className="text-[13px] text-[#6b7280] mb-5">
               {successModal.isDraft
-                ? 'Your ASN has been saved as draft.'
+                ? 'Your ASN has been saved as draft. Open the Advance Shipment Notes application (Draft ASNs) to edit, cancel or confirm it.'
                 : 'Your Advanced Shipping Notice has been generated.'}
             </p>
 
@@ -1429,6 +1431,25 @@ export default function CreateASN() {
               className="w-full py-2.5 bg-[#0a6ed1] text-white rounded-xl text-[14px] font-semibold hover:bg-[#085caf] transition-all cursor-pointer"
             >
               Back to Purchase Orders
+            </button>
+          </div>
+        </div>
+      )}
+      {/* Mandatory attachment error */}
+      {attachmentError && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center px-4"
+          style={{ background: 'rgba(15, 23, 42, 0.45)' }}
+          onClick={() => setAttachmentError(false)}
+        >
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[380px] p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-[18px] font-bold text-[#b91c1c] mb-2">Error</h3>
+            <p className="text-[14px] text-[#4b5563] mb-5">Atleast One attachment is required</p>
+            <button
+              onClick={() => setAttachmentError(false)}
+              className="w-full py-2.5 bg-[#0a6ed1] text-white rounded-xl text-[14px] font-semibold hover:bg-[#085caf] transition-all cursor-pointer"
+            >
+              Close
             </button>
           </div>
         </div>

@@ -4,13 +4,12 @@ import PageLayout from '../layouts/Pagelayout.jsx'
 import { scheduleReleaseApi } from '../services/Schedulerelease.js'
 
 // ═══════════════════════════════════════════════════════════════
-// MOCK SESSION (replaces useUser / authConfig for now)
+// SESSION ROLE (fixed until the user context is wired in)
 //   'partner'       → logged-in supplier: sees only their own agreements
 //   'employeeadmin' → must pick a supplier first (supplier popup + F4 help)
 // Both roles can Create ASN / Confirm.
 // ═══════════════════════════════════════════════════════════════
-const MOCK_ROLE = 'partner' // 'partner' | 'employeeadmin'
-const MOCK_LOGIN_ID = 'FS859'
+const SESSION_ROLE = 'partner' // 'partner' | 'employeeadmin'
 
 // ── date helpers ──
 const ddmmyyyyToIso = (s) => {
@@ -652,12 +651,12 @@ function ConfirmView({ agreement, onBack, onSuccess }) {
 export default function ScheduleRelease() {
   const navigate = useNavigate()
 
-  const role      = MOCK_ROLE
+  const role      = SESSION_ROLE
   const isPartner = role === 'partner'
   const canAct    = role === 'partner' || role === 'employeeadmin'
 
   // Partner: supplier is fixed. Admin: must pick one in the popup first.
-  const [activeSupplier,    setActiveSupplier]    = useState(isPartner ? MOCK_LOGIN_ID : '')
+  const [activeSupplier,    setActiveSupplier]    = useState('')
   const [showSupplierPopup, setShowSupplierPopup] = useState(!isPartner)
 
   const handleSupplierSubmit = (code) => {
@@ -1068,8 +1067,8 @@ export default function ScheduleRelease() {
   )
 
   const currentCompany = agreement
-    ? `${agreement.companyCode || '1810'}${agreement.companyCodeName ? ` (${agreement.companyCodeName})` : ''}`
-    : '1810'
+    ? `${agreement.companyCode || ''}${agreement.companyCodeName ? ` (${agreement.companyCodeName})` : ''}`
+    : ''
 
   const currentSupplier = agreement
     ? (agreement.vendor ? `${agreement.vendor}${agreement.vendorNo && !agreement.vendor.includes(agreement.vendorNo) ? ` (${agreement.vendorNo})` : ''}` : agreement.vendorNo)
@@ -1105,9 +1104,9 @@ export default function ScheduleRelease() {
         .btn-disabled-asn   { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.3); }
       `}</style>
 
-      <div className="bg-[#f5f6f7] min-h-[calc(100vh-104px)]">
+      <div className="bg-[#f5f6f7] h-full">
         {/* Caps the layout on ultra-wide monitors, centred */}
-        <div className="mx-auto w-full max-w-[2000px]">
+        <div className="mx-auto w-full max-w-[2000px] h-full">
 
         {showSupplierPopup && (
           <SupplierPopup
@@ -1129,7 +1128,7 @@ export default function ScheduleRelease() {
 
         {/* ── MAIN LIST VIEW ── */}
         {!showConfirmView && (
-          <div className="flex" style={{ minHeight: 'calc(100vh - 220px)' }}>
+          <div className="flex h-full">
 
             {/* Mobile overlay */}
             {mobileSidebarOpen && (
@@ -1160,12 +1159,12 @@ export default function ScheduleRelease() {
             {/* Desktop sidebar */}
             <aside
               data-sidebar
-              className={`hidden md:flex overflow-hidden flex-col bg-white border-r border-[#e5e5e5] sidebar-transition anim-slide-l flex-shrink-0 h-screen sticky top-0 ${sidebarCollapsed ? 'w-[56px]' : 'w-[300px] lg:w-[340px] 2xl:w-[380px]'}`}
+              className={`hidden md:flex overflow-hidden flex-col bg-white border-r border-[#e5e5e5] sidebar-transition anim-slide-l flex-shrink-0 h-full ${sidebarCollapsed ? 'w-[56px]' : 'w-[300px] lg:w-[340px] 2xl:w-[380px]'}`}
             >
               {renderSidebar(sidebarCollapsed)}
             </aside>
 
-            <main className="flex-1 bg-white overflow-hidden flex flex-col anim-slide-r min-w-0">
+            <main className="flex-1 bg-white overflow-y-auto h-full flex flex-col anim-slide-r min-w-0">
               {/* Mobile top bar — always available so the agreement list can be opened even when nothing is selected */}
               <div className="md:hidden flex items-center gap-3 px-4 py-3 border-b border-[#e5e5e5] bg-white flex-shrink-0">
                 <button

@@ -64,7 +64,7 @@ function getStatusBadgeClass(status) {
   if (s.includes('confirmed')) {
     return 'text-[#15803d] bg-[#f0fdf4] border border-[#dcfce7]'
   }
-  if (s.includes('cancel') || s.includes('reject')) {
+  if (s.includes('cancel') || s.includes('reject') || s.includes('draft')) {
     return 'text-[#cc1c14] bg-[#fce8e6] border border-[#fecaca]'
   }
   return 'text-[#0a6ed1] bg-[#eff6ff] border border-[#bfdbfe]'
@@ -84,10 +84,10 @@ function CancelConfirmDialog({ asnId, onConfirm, onDismiss, loading, error }) {
               <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
             </svg>
           </div>
-          <h3 className="text-[16px] font-bold text-[#16213a]">Cancel ASN?</h3>
+          <h3 className="text-[16px] font-bold text-[#32363a]">Cancel ASN?</h3>
         </div>
-        <p className="text-[14px] text-[#5c6880] mb-4">
-          ASN <span className="font-semibold text-[#16213a]">{asnId}</span> will be permanently cancelled and quantities returned. This action cannot be undone.
+        <p className="text-[14px] text-[#6a6d70] mb-4">
+          ASN <span className="font-semibold text-[#32363a]">{asnId}</span> will be permanently cancelled and quantities returned. This action cannot be undone.
         </p>
 
         {error && (
@@ -98,7 +98,7 @@ function CancelConfirmDialog({ asnId, onConfirm, onDismiss, loading, error }) {
 
         <div className="flex gap-3">
           <button onClick={onDismiss} disabled={loading}
-            className="flex-1 h-9 text-[13px] font-semibold text-[#16213a] border border-[#d9d9d9] rounded-lg hover:bg-[#f5f6f7] transition-all disabled:opacity-50 cursor-pointer">
+            className="flex-1 h-9 text-[13px] font-semibold text-[#32363a] border border-[#d9d9d9] rounded-lg hover:bg-[#f5f6f7] transition-all disabled:opacity-50 cursor-pointer">
             Go Back
           </button>
           <button onClick={onConfirm} disabled={loading}
@@ -128,10 +128,10 @@ function CancelSuccessDialog({ asnId, onDismiss }) {
               <path d="M20 6L9 17l-5-5" />
             </svg>
           </div>
-          <h3 className="text-[16px] font-bold text-[#16213a]">ASN Cancelled</h3>
+          <h3 className="text-[16px] font-bold text-[#32363a]">ASN Cancelled</h3>
         </div>
-        <p className="text-[14px] text-[#5c6880] mb-5">
-          ASN <span className="font-semibold text-[#16213a]">{asnId}</span> has been successfully cancelled.
+        <p className="text-[14px] text-[#6a6d70] mb-5">
+          ASN <span className="font-semibold text-[#32363a]">{asnId}</span> has been successfully cancelled.
         </p>
         <button onClick={onDismiss}
           className="w-full h-9 text-[13px] font-semibold text-white bg-[#107e3e] rounded-lg hover:bg-[#0d6632] active:scale-[0.98] transition-all cursor-pointer">
@@ -145,6 +145,65 @@ function CancelSuccessDialog({ asnId, onDismiss }) {
 // ═══════════════════════════════════════════════════════════════
 // SIDEBAR (Strictly matching Screenshot 1 with modern dashboard cards)
 // ═══════════════════════════════════════════════════════════════
+function MessageDialog({ title, message, tone = 'error', buttonLabel = 'Close', onClose }) {
+  const isError = tone === 'error'
+  return (
+    <div className="fixed inset-0 bg-black/40 z-[100] flex items-center justify-center px-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 anim-scale" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-3 mb-3">
+          <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isError ? 'bg-[#fce8e6]' : 'bg-[#e8f5ec]'}`}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={isError ? '#cc1c14' : '#107e3e'} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              {isError ? <path d="M18 6L6 18M6 6l12 12" /> : <path d="M20 6L9 17l-5-5" />}
+            </svg>
+          </div>
+          <h3 className="text-[16px] font-bold text-[#32363a]">{title}</h3>
+        </div>
+        <p className="text-[14px] text-[#6a6d70] mb-5">{message}</p>
+        <button onClick={onClose}
+          className={`w-full h-9 text-[13px] font-semibold text-white rounded-lg active:scale-[0.98] transition-all cursor-pointer ${isError ? 'bg-[#0a6ed1] hover:bg-[#085caf]' : 'bg-[#107e3e] hover:bg-[#0d6632]'}`}>
+          {buttonLabel}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function ConfirmAsnDialog({ invoiceNumber, invoiceDate, onNumberChange, onDateChange, onOk, onCancel, loading, error }) {
+  const labelCls = 'block text-[13px] text-[#6a6d70] mb-1'
+  const inputCls = 'w-full h-9 px-3 text-[13px] border border-[#d9d9d9] rounded-lg bg-white focus:outline-none focus:border-[#0a6ed1] focus:ring-2 focus:ring-[#0a6ed1]/15'
+  const ready = invoiceNumber.trim() && invoiceDate
+  return (
+    <div className="fixed inset-0 bg-black/40 z-[100] flex items-center justify-center px-4" onClick={onCancel}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm anim-scale" onClick={e => e.stopPropagation()}>
+        <h3 className="text-[16px] font-bold text-[#32363a] px-6 pt-5 pb-3 border-b border-[#e5e5e5]">Confirm ASN</h3>
+        <div className="px-6 py-4 flex flex-col gap-4">
+          <div>
+            <label className={labelCls}>Invoice Number: <span className="text-[#cc1c14]">*</span></label>
+            <input type="text" value={invoiceNumber} onChange={e => onNumberChange(e.target.value)} className={inputCls} autoFocus />
+          </div>
+          <div>
+            <label className={labelCls}>Invoice Date: <span className="text-[#cc1c14]">*</span></label>
+            <input type="date" value={invoiceDate} onChange={e => onDateChange(e.target.value)} className={inputCls} />
+          </div>
+          {error && (
+            <div className="p-3 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-[12px] text-[#cc1c14] leading-relaxed">{error}</div>
+          )}
+        </div>
+        <div className="flex justify-end gap-3 px-6 py-3 border-t border-[#e5e5e5]">
+          <button onClick={onOk} disabled={loading || !ready}
+            className="px-5 h-9 text-[13px] font-semibold text-white bg-[#0a6ed1] rounded-lg hover:bg-[#085caf] disabled:opacity-50 cursor-pointer">
+            {loading ? 'Confirming…' : 'Ok'}
+          </button>
+          <button onClick={onCancel} disabled={loading}
+            className="px-4 h-9 text-[13px] font-semibold text-[#0a6ed1] rounded-lg hover:bg-[#f0f7ff] disabled:opacity-50 cursor-pointer">
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function SidebarContent({
   asns, loading, error, searchQuery, sidebarCollapsed, selectedAsnId,
   plants, selectedPlants, filterOpen, filterRef,
@@ -158,16 +217,16 @@ onClearFilters,
   selectedPlants.length + selectedStatuses.length
   return (
     <>
-      <div className="px-4 py-3.5 border-b border-[#e4e9f1] flex-shrink-0 bg-white">
+      <div className="px-4 py-3.5 border-b border-[#e5e5e5] flex-shrink-0 bg-white">
         {!sidebarCollapsed && (
           <div className="flex items-center justify-between mb-2.5">
             <h3 className="text-[14px] font-bold text-[#0f2d59] tracking-tight">Advance Shipping Notes</h3>
-            <span className="text-[11.5px] font-bold text-[#5c6880] bg-[#f0f4f8] px-2.5 py-0.5 rounded-full">{asns.length}</span>
+            <span className="text-[11.5px] font-bold text-[#6a6d70] bg-[#f5f6f7] px-2.5 py-0.5 rounded-full">{asns.length}</span>
           </div>
         )}
         {sidebarCollapsed ? (
           <div className="flex justify-center">
-            <button className="w-9 h-9 flex items-center justify-center text-[#5c6880] hover:text-[#0a6ed1] rounded-lg hover:bg-[#f0f7ff] transition-all cursor-pointer">
+            <button className="w-9 h-9 flex items-center justify-center text-[#6a6d70] hover:text-[#0a6ed1] rounded-lg hover:bg-[#f0f7ff] transition-all cursor-pointer">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" />
               </svg>
@@ -190,7 +249,7 @@ onClearFilters,
             />
             <div className="absolute right-1.5 top-1 flex items-center gap-0.5">
               {searchQuery && (
-                <button onClick={() => onSearchChange('')} className="w-7 h-7 flex items-center justify-center text-[#5c6880] hover:text-[#cc1c14] rounded transition-all cursor-pointer">
+                <button onClick={() => onSearchChange('')} className="w-7 h-7 flex items-center justify-center text-[#6a6d70] hover:text-[#cc1c14] rounded transition-all cursor-pointer">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M18 6L6 18M6 6l12 12" />
                   </svg>
@@ -199,7 +258,7 @@ onClearFilters,
               <button
                 type="button"
                 onClick={() => { if (asns.length > 0) onSelectAsn(asns[0].id) }}
-                className="w-7 h-7 flex items-center justify-center text-[#5c6880] hover:text-[#0a6ed1] rounded transition-all cursor-pointer"
+                className="w-7 h-7 flex items-center justify-center text-[#6a6d70] hover:text-[#0a6ed1] rounded transition-all cursor-pointer"
                 title="Search">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" />
@@ -212,7 +271,7 @@ onClearFilters,
 
       <div className="flex-1 overflow-y-auto min-h-0 row-stagger bg-white">
         {loading ? (
-          <div className="flex items-center justify-center py-12 text-[#5c6880] text-[13px]">
+          <div className="flex items-center justify-center py-12 text-[#6a6d70] text-[13px]">
             <svg className="animate-spin mr-2" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" opacity="0.25" /><path d="M21 12a9 9 0 00-9-9" />
             </svg>
@@ -226,8 +285,8 @@ onClearFilters,
             const label = a.displayTitle || a.asnNum || ''
             return (
               <button key={a.id || `col-${idx}`} onClick={() => onSelectAsn(a.id)} title={label}
-                className={`w-full flex items-center justify-center py-3 border-b border-[#e4e9f1] transition-all duration-200 border-l-[3px] ${isSelected ? 'bg-[#eff6ff] border-l-[#0a6ed1]' : 'hover:bg-[#f8fafc] border-l-transparent'}`}>
-                <span className={`text-[11px] font-bold ${isSelected ? 'text-[#0a6ed1]' : 'text-[#5c6880]'}`}>{label ? label.slice(0, 4) : ''}</span>
+                className={`w-full flex items-center justify-center py-3 border-b border-[#e5e5e5] transition-all duration-200 border-l-[3px] ${isSelected ? 'bg-[#eff6ff] border-l-[#0a6ed1]' : 'hover:bg-[#fafbfc] border-l-transparent'}`}>
+                <span className={`text-[11px] font-bold ${isSelected ? 'text-[#0a6ed1]' : 'text-[#6a6d70]'}`}>{label ? label.slice(0, 4) : ''}</span>
               </button>
             )
           })
@@ -242,30 +301,30 @@ onClearFilters,
                 <button
                   key={a.id || `asn-${idx}`}
                   onClick={() => onSelectAsn(a.id)}
-                  className={`w-full text-left px-4 py-3.5 border-b border-[#e4e9f1] transition-all duration-200 border-l-4 cursor-pointer ${
+                  className={`w-full text-left px-4 py-3.5 border-b border-[#e5e5e5] transition-all duration-200 border-l-4 cursor-pointer ${
                     isSelected
                       ? 'bg-[#f0f7ff] border-l-[#0a6ed1] shadow-sm'
-                      : 'hover:bg-[#f8fafc] border-l-transparent'
+                      : 'hover:bg-[#fafbfc] border-l-transparent'
                   }`}>
                   {/* Row 1: ASN / Year (left) | Amount + INR (right) */}
                   <div className="flex items-baseline justify-between mb-1">
-                    <span className="text-[13.5px] font-bold text-[#16213a] tracking-tight min-h-[20px] inline-block">
+                    <span className="text-[13.5px] font-bold text-[#32363a] tracking-tight min-h-[20px] inline-block">
                       {itemTitle}
                     </span>
                     <div className="text-right">
                       <span className="text-[14px] font-extrabold text-[#0f2d59]">{Number(a.amount || 0).toFixed(2)}</span>
-                      <span className="text-[11px] font-bold text-[#5c6880] ml-1">INR</span>
+                      <span className="text-[11px] font-bold text-[#6a6d70] ml-1">INR</span>
                     </div>
                   </div>
 
                   {/* Row 2: Base Document (PO / SA) in grey text */}
-                  <div className="text-[12.5px] text-[#5c6880] font-medium mb-1">
+                  <div className="text-[12.5px] text-[#6a6d70] font-medium mb-1">
                     {baseDocText}
                   </div>
 
                   {/* Row 3: Plant / Date (left) | Status badge (right) */}
-                  <div className="flex items-center justify-between text-[12px] text-[#5c6880] mb-1">
-                    <span>{a.plantName || a.plant || 'SR01'} / {a.date}</span>
+                  <div className="flex items-center justify-between text-[12px] text-[#6a6d70] mb-1">
+                    <span>{a.plantName || a.plant || ''} / {a.date}</span>
                     {a.status && (
                       <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${getStatusBadgeClass(a.status)}`}>
                         {a.status}
@@ -274,14 +333,14 @@ onClearFilters,
                   </div>
 
                   {/* Row 4: Vendor: {VendorName} */}
-                  <div className="text-[11.5px] text-[#5c6880] truncate font-medium">
-                    Vendor: {a.vendor || 'Kunstocom(India) Ltd'}
+                  <div className="text-[11.5px] text-[#6a6d70] truncate font-medium">
+                    Vendor: {a.vendor || ''}
                   </div>
                 </button>
               )
             })}
             {asns.length === 0 && (
-              <div className="px-4 py-12 text-center text-[13px] text-[#5c6880] anim-fade">
+              <div className="px-4 py-12 text-center text-[13px] text-[#6a6d70] anim-fade">
                 <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="mx-auto mb-2 opacity-40">
                   <circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" />
                 </svg>
@@ -293,7 +352,7 @@ onClearFilters,
       </div>
 
       {/* Bottom Filter Strip */}
-      <div className="border-t border-[#e4e9f1] px-3 py-2 flex items-center justify-between flex-shrink-0 bg-[#fafbfc]" ref={filterRef}>
+      <div className="border-t border-[#e5e5e5] px-3 py-2 flex items-center justify-between flex-shrink-0 bg-[#fafbfc]" ref={filterRef}>
         <div className="relative">
           <button onClick={onToggleFilter}
             className={`relative w-8 h-8 flex items-center justify-center rounded-lg transition-all cursor-pointer ${activeFilterCount > 0 > 0 ? 'bg-[#ebf5ff] text-[#0a6ed1]' : 'text-[#0a6ed1] hover:bg-[#f0f7ff]'}`}
@@ -308,17 +367,17 @@ onClearFilters,
           </button>
           {/* {filterOpen && (
             <div className="absolute bottom-10 left-0 w-60 bg-white border border-[#d9d9d9] rounded-xl shadow-xl z-50 anim-scale">
-              <div className="px-3.5 py-2.5 border-b border-[#e4e9f1] flex items-center justify-between">
-                <span className="text-[12.5px] font-bold text-[#16213a]">Filter by Plant</span>
+              <div className="px-3.5 py-2.5 border-b border-[#e5e5e5] flex items-center justify-between">
+                <span className="text-[12.5px] font-bold text-[#32363a]">Filter by Plant</span>
                 {selectedPlants.length > 0 && (
                   <button onClick={onClearPlants} className="text-[11.5px] font-semibold text-[#0a6ed1] hover:underline cursor-pointer">Clear</button>
                 )}
               </div>
               <div className="max-h-56 overflow-y-auto py-1">
                 {plants.map((p) => (
-                  <label key={p.code} className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f8fafc] cursor-pointer text-[12.5px] transition-colors">
+                  <label key={p.code} className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#fafbfc] cursor-pointer text-[12.5px] transition-colors">
                     <input type="checkbox" checked={selectedPlants.includes(p.code)} onChange={() => onTogglePlant(p.code)} className="accent-[#0a6ed1] w-4 h-4" />
-                    <span className="text-[#16213a]"><span className="font-semibold">{p.code}</span> — <span className="text-[#5c6880]">{p.name}</span></span>
+                    <span className="text-[#32363a]"><span className="font-semibold">{p.code}</span> — <span className="text-[#6a6d70]">{p.name}</span></span>
                   </label>
                 ))}
               </div>
@@ -329,8 +388,8 @@ onClearFilters,
   <div className="absolute bottom-10 left-0 w-60 bg-white border border-[#d9d9d9] rounded-xl shadow-xl z-50 anim-scale">
 
     {/* Plant filter */}
-    <div className="px-3.5 py-2.5 border-b border-[#e4e9f1] flex items-center justify-between">
-      <span className="text-[12.5px] font-bold text-[#16213a]">Filter by Plant</span>
+    <div className="px-3.5 py-2.5 border-b border-[#e5e5e5] flex items-center justify-between">
+      <span className="text-[12.5px] font-bold text-[#32363a]">Filter by Plant</span>
       {selectedPlants.length > 0 && (
         <button onClick={onClearFilters} className="text-[11.5px] font-semibold text-[#0a6ed1] hover:underline cursor-pointer">Clear</button>
       )}
@@ -338,23 +397,23 @@ onClearFilters,
 
     <div className="max-h-40 overflow-y-auto py-1">
       {plants.map((p) => (
-        <label key={p.code} className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f8fafc] cursor-pointer text-[12.5px] transition-colors">
+        <label key={p.code} className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#fafbfc] cursor-pointer text-[12.5px] transition-colors">
           <input
             type="checkbox"
             checked={selectedPlants.includes(p.code)}
             onChange={() => onTogglePlant(p.code)}
             className="accent-[#0a6ed1] w-4 h-4"
           />
-          <span className="text-[#16213a]">
-            <span className="font-semibold">{p.code}</span> — <span className="text-[#5c6880]">{p.name}</span>
+          <span className="text-[#32363a]">
+            <span className="font-semibold">{p.code}</span> — <span className="text-[#6a6d70]">{p.name}</span>
           </span>
         </label>
       ))}
     </div>
 
     {/* Status filter */}
-    <div className="px-3.5 py-2.5 border-y border-[#e4e9f1] flex items-center justify-between">
-      <span className="text-[12.5px] font-bold text-[#16213a]">Filter by Status</span>
+    <div className="px-3.5 py-2.5 border-y border-[#e5e5e5] flex items-center justify-between">
+      <span className="text-[12.5px] font-bold text-[#32363a]">Filter by Status</span>
       {selectedStatuses.length > 0 && (
         <button onClick={onClearFilters} className="text-[11.5px] font-semibold text-[#0a6ed1] hover:underline cursor-pointer">Clear</button>
       )}
@@ -362,20 +421,20 @@ onClearFilters,
 
     <div className="max-h-40 overflow-y-auto py-1">
       {statuses.map((status) => (
-        <label key={status} className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f8fafc] cursor-pointer text-[12.5px] transition-colors">
+        <label key={status} className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#fafbfc] cursor-pointer text-[12.5px] transition-colors">
           <input
             type="checkbox"
             checked={selectedStatuses.includes(status)}
             onChange={() => onToggleStatus(status)}
             className="accent-[#0a6ed1] w-4 h-4"
           />
-          <span className="text-[#16213a]">{status}</span>
+          <span className="text-[#32363a]">{status}</span>
         </label>
       ))}
     </div>
 
     {(selectedPlants.length > 0 || selectedStatuses.length > 0) && (
-      <div className="px-3.5 py-2 border-t border-[#e4e9f1]">
+      <div className="px-3.5 py-2 border-t border-[#e5e5e5]">
         <button onClick={onClearFilters} className="text-[11.5px] font-semibold text-[#0a6ed1] hover:underline cursor-pointer">
           Clear All Filters
         </button>
@@ -386,7 +445,7 @@ onClearFilters,
 
         </div>
         <button onClick={onToggleCollapse}
-          className="hidden md:flex w-8 h-8 items-center justify-center rounded-lg text-[#5c6880] hover:text-[#0a6ed1] hover:bg-[#f0f7ff] transition-all cursor-pointer"
+          className="hidden md:flex w-8 h-8 items-center justify-center rounded-lg text-[#6a6d70] hover:text-[#0a6ed1] hover:bg-[#f0f7ff] transition-all cursor-pointer"
           title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
             style={{ transform: sidebarCollapsed ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.25s ease' }}>
@@ -424,6 +483,14 @@ export default function AdvanceShippingNote() {
   const [cancelError, setCancelError] = useState(null)
   const [selectedAsnStatus, setSelectedAsnStatus] = useState(null)
   const [printLoading, setPrintLoading] = useState(false)
+  // Draft ASN actions (Confirm dialog + mandatory attachment check)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmLoading, setConfirmLoading] = useState(false)
+  const [confirmError, setConfirmError] = useState(null)
+  const [confirmInvoice, setConfirmInvoice] = useState('')
+  const [confirmDate, setConfirmDate] = useState('')
+  const [attachmentError, setAttachmentError] = useState(false)
+  const [confirmedAsn, setConfirmedAsn] = useState(null)
 
   const filterRef = useRef(null)
 
@@ -633,6 +700,54 @@ const visibleAsns = useMemo(() => {
     }
   }
 
+  const isDraftAsn = !!asn && asn.status === 'Draft ASN'
+
+  const handleEditClick = () => {
+    if (asn?.asnNum) navigate(`/edit/${encodeURIComponent(asn.asnNum)}`)
+  }
+
+  const handleConfirmClick = () => {
+    if (!asn) return
+    // At least one attachment is mandatory before an ASN can be confirmed
+    if (!asn.attachments || asn.attachments.length === 0) {
+      setAttachmentError(true)
+      return
+    }
+    setConfirmError(null)
+    setConfirmInvoice(asn.invoice && asn.invoice.toUpperCase() !== 'DRAFT' ? asn.invoice : '')
+    setConfirmDate(asn.invoiceDateIso || '')
+    setConfirmOpen(true)
+  }
+
+  const handleConfirmSubmit = async () => {
+    if (!asn) return
+    if (!asn.attachments || asn.attachments.length === 0) {
+      setConfirmOpen(false)
+      setAttachmentError(true)
+      return
+    }
+    setConfirmLoading(true)
+    setConfirmError(null)
+    try {
+      await asnApi.confirmDraft({ asn, invoiceNumber: confirmInvoice.trim(), invoiceDate: confirmDate })
+      const confirmedId = asn.id
+      setConfirmOpen(false)
+      setConfirmedAsn(asn.displayTitle || asn.asnNum)
+      const data = await asnApi.listAsns({ search: searchQuery })
+      setAsns(data)
+      const updated = await asnApi.getAsn(confirmedId)
+      if (updated) {
+        try { updated.attachments = await asnApi.getAttachments(updated.asnNum, updated.fisYear) } catch { updated.attachments = [] }
+        setAsn(updated)
+      }
+    } catch (err) {
+      console.error(err)
+      setConfirmError(err.message || 'Failed to confirm ASN')
+    } finally {
+      setConfirmLoading(false)
+    }
+  }
+
   const handleDownload = async (attachment) => {
     if (downloadingFile === attachment.name) return
     setDownloadingFile(attachment.name)
@@ -674,30 +789,30 @@ onClearFilters: () => {
 
     return (
       <div className="anim-fade px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
-        <div className="bg-white rounded-2xl border border-[#e4e9f1] p-6 sm:p-8 shadow-sm max-w-4xl hover:shadow-md transition-shadow">
+        <div className="bg-white rounded-2xl border border-[#e5e5e5] p-6 sm:p-8 shadow-sm max-w-4xl hover:shadow-md transition-shadow">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-6 gap-x-12">
             {/* Column 1 */}
             <div className="flex flex-col">
-              <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Supplier Invoice:</span>
-              <span className="text-[16px] font-bold text-[#16213a]">{invoiceNum}</span>
+              <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Supplier Invoice:</span>
+              <span className="text-[16px] font-bold text-[#32363a]">{invoiceNum}</span>
             </div>
 
             {/* Column 2 */}
             <div className="flex flex-col">
-              <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Invoice Amount:</span>
+              <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Invoice Amount:</span>
               <span className="text-[16px] font-extrabold text-[#0f2d59]">{invAmount}</span>
             </div>
 
             {/* Column 1 */}
             <div className="flex flex-col">
-              <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Base Document:</span>
+              <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Base Document:</span>
               <span className="text-[15px] font-semibold text-[#0a6ed1]">{baseDocText}</span>
             </div>
 
             {/* Column 2 */}
             <div className="flex flex-col">
-              <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Invoice Date:</span>
-              <span className="text-[15px] font-semibold text-[#16213a]">{invDate}</span>
+              <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Invoice Date:</span>
+              <span className="text-[15px] font-semibold text-[#32363a]">{invDate}</span>
             </div>
           </div>
         </div>
@@ -711,28 +826,15 @@ onClearFilters: () => {
   const renderItems = () => {
     if (!asn) return null
 
-    const displayItems = asn.items && asn.items.length > 0 ? asn.items : [
-      {
-        deliveryDate: '24.11.2026',
-        material: 'FRONT MUFFLER',
-        materialCode: '2P492288-1 A',
-        quantity: 10,
-        unit: 'NOS',
-        amount: 10.00,
-        hsnSac: '84159000',
-        igst: 2.80,
-        cgst: 0.00,
-        sgstUtgst: 0.00,
-      }
-    ]
+    const displayItems = asn.items || []
 
     return (
       <div className="anim-fade px-4 sm:px-6 lg:px-10 py-6">
         {/* Table Container */}
-        <div className="overflow-x-auto rounded-2xl border border-[#e4e9f1] shadow-sm mb-6 bg-white">
+        <div className="overflow-x-auto rounded-2xl border border-[#e5e5e5] shadow-sm mb-6 bg-white">
           <table className="w-full text-[13.5px]" style={{ minWidth: '880px' }}>
             <thead>
-              <tr className="bg-[#f8fafc] border-b border-[#e4e9f1] text-[#5c6880]">
+              <tr className="bg-[#fafbfc] border-b border-[#e5e5e5] text-[#6a6d70]">
                 {['Delivery Date', 'Material', 'Quantity', 'Amount', 'HSN/SAC', 'IGST', 'CGST', 'SGST/UTGST'].map(h => (
                   <th key={h} className="text-left font-bold py-3.5 px-4 text-[12px] uppercase tracking-wider whitespace-nowrap">{h}</th>
                 ))}
@@ -740,22 +842,22 @@ onClearFilters: () => {
             </thead>
             <tbody className="divide-y divide-[#f0f3f8]">
               {displayItems.map((item, idx) => (
-                <tr key={idx} className="hover:bg-[#f8fafc] transition-colors duration-150">
+                <tr key={idx} className="hover:bg-[#fafbfc] transition-colors duration-150">
                   {/* 1. Delivery Date */}
-                  <td className="py-3.5 px-4 text-[#16213a] whitespace-nowrap font-medium">
+                  <td className="py-3.5 px-4 text-[#32363a] whitespace-nowrap font-medium">
                     {item.deliveryDate || item.shipmentDate || ''}
                   </td>
 
                   {/* 2. Material (Name on line 1, Code on line 2) */}
-                  <td className="py-3.5 px-4 text-[#16213a]">
-                    <div className="font-bold text-[#16213a]">{item.material || item.materialName || ''}</div>
-                    <div className="text-[12px] text-[#5c6880] font-medium mt-0.5">{item.materialCode || item.material || ''}</div>
+                  <td className="py-3.5 px-4 text-[#32363a]">
+                    <div className="font-bold text-[#32363a]">{item.material || item.materialName || ''}</div>
+                    <div className="text-[12px] text-[#6a6d70] font-medium mt-0.5">{item.materialCode || item.material || ''}</div>
                   </td>
 
                   {/* 3. Quantity */}
                   <td className="py-3.5 px-4 whitespace-nowrap">
-                    <span className="font-bold text-[#16213a]">{item.quantity || item.asnAvlQty || item.poQty || 10}</span>{' '}
-                    <span className="text-[#5c6880] text-[12px] font-semibold">{item.unit || ''}</span>
+                    <span className="font-bold text-[#32363a]">{item.quantity || item.asnAvlQty || item.poQty || 10}</span>{' '}
+                    <span className="text-[#6a6d70] text-[12px] font-semibold">{item.unit || ''}</span>
                   </td>
 
                   {/* 4. Amount */}
@@ -764,22 +866,22 @@ onClearFilters: () => {
                   </td>
 
                   {/* 5. HSN/SAC */}
-                  <td className="py-3.5 px-4 text-[#16213a] whitespace-nowrap font-medium">
+                  <td className="py-3.5 px-4 text-[#32363a] whitespace-nowrap font-medium">
                     {item.hsnSac || item.hsnCode || ''}
                   </td>
 
                   {/* 6. IGST */}
-                  <td className="py-3.5 px-4 text-[#16213a] whitespace-nowrap font-medium">
+                  <td className="py-3.5 px-4 text-[#32363a] whitespace-nowrap font-medium">
                     {Number(item.igst !== undefined ? item.igst : 0.00).toFixed(2)}
                   </td>
 
                   {/* 7. CGST */}
-                  <td className="py-3.5 px-4 text-[#16213a] whitespace-nowrap font-medium">
+                  <td className="py-3.5 px-4 text-[#32363a] whitespace-nowrap font-medium">
                     {Number(item.cgst !== undefined ? item.cgst : 0.00).toFixed(2)}
                   </td>
 
                   {/* 8. SGST/UTGST */}
-                  <td className="py-3.5 px-4 text-[#16213a] whitespace-nowrap font-medium">
+                  <td className="py-3.5 px-4 text-[#32363a] whitespace-nowrap font-medium">
                     {Number(item.sgstUtgst !== undefined ? item.sgstUtgst : 0.00).toFixed(2)}
                   </td>
                 </tr>
@@ -790,30 +892,30 @@ onClearFilters: () => {
 
         {/* Tax Summary Widget (Bottom Right, matching Screenshot 2) */}
         <div className="flex justify-end">
-          <div className="w-full sm:w-[360px] rounded-2xl border border-[#e4e9f1] shadow-sm overflow-hidden bg-white">
-            <div className="bg-[#f8fafc] px-5 py-3 border-b border-[#e4e9f1]">
-              <span className="text-[12px] font-bold text-[#5c6880] uppercase tracking-wider">Summary</span>
+          <div className="w-full sm:w-[360px] rounded-2xl border border-[#e5e5e5] shadow-sm overflow-hidden bg-white">
+            <div className="bg-[#fafbfc] px-5 py-3 border-b border-[#e5e5e5]">
+              <span className="text-[12px] font-bold text-[#6a6d70] uppercase tracking-wider">Summary</span>
             </div>
             <div className="divide-y divide-[#f0f3f8]">
               <div className="flex items-center justify-between px-5 py-2.5 text-[13.5px]">
-                <span className="text-[#5c6880]">Taxable Value:</span>
-                <span className="text-[#16213a] font-bold">{Number(asn.taxSummary?.taxableValue || asn.amount).toFixed(2)}</span>
+                <span className="text-[#6a6d70]">Taxable Value:</span>
+                <span className="text-[#32363a] font-bold">{Number(asn.taxSummary?.taxableValue || asn.amount).toFixed(2)}</span>
               </div>
               <div className="flex items-center justify-between px-5 py-2.5 text-[13.5px]">
-                <span className="text-[#5c6880]">IGST:</span>
-                <span className="text-[#16213a] font-bold">{Number(asn.taxSummary?.igst !== undefined ? asn.taxSummary.igst : 0.00).toFixed(2)}</span>
+                <span className="text-[#6a6d70]">IGST:</span>
+                <span className="text-[#32363a] font-bold">{Number(asn.taxSummary?.igst !== undefined ? asn.taxSummary.igst : 0.00).toFixed(2)}</span>
               </div>
               <div className="flex items-center justify-between px-5 py-2.5 text-[13.5px]">
-                <span className="text-[#5c6880]">CGST:</span>
-                <span className="text-[#16213a] font-bold">{Number(asn.taxSummary?.cgst !== undefined ? asn.taxSummary.cgst : 0.00).toFixed(2)}</span>
+                <span className="text-[#6a6d70]">CGST:</span>
+                <span className="text-[#32363a] font-bold">{Number(asn.taxSummary?.cgst !== undefined ? asn.taxSummary.cgst : 0.00).toFixed(2)}</span>
               </div>
               <div className="flex items-center justify-between px-5 py-2.5 text-[13.5px]">
-                <span className="text-[#5c6880]">SGST/UTGST:</span>
-                <span className="text-[#16213a] font-bold">{Number(asn.taxSummary?.sgstUtgst !== undefined ? asn.taxSummary.sgstUtgst : 0.00).toFixed(2)}</span>
+                <span className="text-[#6a6d70]">SGST/UTGST:</span>
+                <span className="text-[#32363a] font-bold">{Number(asn.taxSummary?.sgstUtgst !== undefined ? asn.taxSummary.sgstUtgst : 0.00).toFixed(2)}</span>
               </div>
               <div className="flex items-center justify-between px-5 py-2.5 text-[13.5px]">
-                <span className="text-[#5c6880]">Un-Planned Cost:</span>
-                <span className="text-[#16213a] font-bold">0.00</span>
+                <span className="text-[#6a6d70]">Un-Planned Cost:</span>
+                <span className="text-[#32363a] font-bold">0.00</span>
               </div>
             </div>
             <div className="flex items-center justify-between px-5 py-3.5 bg-gradient-to-r from-[#0f2d59] to-[#0a6ed1] text-white">
@@ -838,12 +940,12 @@ onClearFilters: () => {
 
     return (
       <div className="anim-fade px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
-        <div className="bg-white rounded-2xl border border-[#e4e9f1] p-6 sm:p-8 shadow-sm max-w-4xl hover:shadow-md transition-shadow">
+        <div className="bg-white rounded-2xl border border-[#e5e5e5] p-6 sm:p-8 shadow-sm max-w-4xl hover:shadow-md transition-shadow">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-6 gap-x-12">
             {/* Left Column */}
             <div className="space-y-6">
               <div className="flex flex-col">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Tracking No.:</span>
+                <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Tracking No.:</span>
                 <span
                   className="text-[15px] font-bold text-[#0a6ed1] cursor-pointer hover:underline inline-flex items-center gap-1.5"
                   onClick={() => navigate(`/shipment/GoodsMovement/goods-movement?track=${encodeURIComponent(trackingNum)}`)}>
@@ -852,36 +954,36 @@ onClearFilters: () => {
                 </span>
               </div>
               <div className="flex flex-col">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Driver Name:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.driverName || ''}</span>
+                <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Driver Name:</span>
+                <span className="text-[15px] font-semibold text-[#32363a]">{s.driverName || ''}</span>
               </div>
               <div className="flex flex-col">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Contact Number:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.contactNumber || ''}</span>
+                <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Contact Number:</span>
+                <span className="text-[15px] font-semibold text-[#32363a]">{s.contactNumber || ''}</span>
               </div>
               <div className="flex flex-col">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Transporter Name:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.transporterName || ''}</span>
+                <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Transporter Name:</span>
+                <span className="text-[15px] font-semibold text-[#32363a]">{s.transporterName || ''}</span>
               </div>
             </div>
 
             {/* Right Column */}
             <div className="space-y-6">
               <div className="flex flex-col">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Transport Mode:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.transportMode || ''}</span>
+                <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Transport Mode:</span>
+                <span className="text-[15px] font-semibold text-[#32363a]">{s.transportMode || ''}</span>
               </div>
               <div className="flex flex-col">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Vehicle Reg. No. / Docket:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.vehicleRegNo || ''}</span>
+                <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Vehicle Reg. No. / Docket:</span>
+                <span className="text-[15px] font-semibold text-[#32363a]">{s.vehicleRegNo || ''}</span>
               </div>
               <div className="flex flex-col">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Creation Date:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.creationDate || ''}</span>
+                <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Creation Date:</span>
+                <span className="text-[15px] font-semibold text-[#32363a]">{s.creationDate || ''}</span>
               </div>
               <div className="flex flex-col">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#5c6880] mb-1.5">Creation Time:</span>
-                <span className="text-[15px] font-semibold text-[#16213a]">{s.creationTime || ''}</span>
+                <span className="text-[12px] font-bold uppercase tracking-wider text-[#6a6d70] mb-1.5">Creation Time:</span>
+                <span className="text-[15px] font-semibold text-[#32363a]">{s.creationTime || ''}</span>
               </div>
             </div>
           </div>
@@ -895,19 +997,18 @@ onClearFilters: () => {
   // ═══════════════════════════════════════════════════════════════
   const renderAttachments = () => {
     if (!asn) return null
-    const attachments = asn.attachments && asn.attachments.length > 0 ? asn.attachments : [
-      { name: 'Sample PDF.pdf', type: 'PDF' }
-    ]
+    const attachments = asn.attachments || []
 
     return (
       <div className="anim-fade px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
-        <h3 className="text-[15px] font-bold text-[#16213a] mb-4">Attachments ({attachments.length})</h3>
+        <h3 className="text-[15px] font-bold text-[#32363a] mb-4">Attachments ({attachments.length})</h3>
+        {attachments.length === 0 && <p className="text-[13px] text-[#6a6d70]">No attachments.</p>}
         <div className="flex flex-col gap-3 max-w-xl">
           {attachments.map((att, idx) => {
             const isDownloading = downloadingFile === att.name
             return (
               <div key={idx}
-                className="flex items-center gap-4 px-5 py-4 rounded-2xl border border-[#e4e9f1] bg-white hover:border-[#0a6ed1] hover:shadow-sm transition-all duration-200 group">
+                className="flex items-center gap-4 px-5 py-4 rounded-2xl border border-[#e5e5e5] bg-white hover:border-[#0a6ed1] hover:shadow-sm transition-all duration-200 group">
                 {/* Black/white PDF badge matching screenshot */}
                 <div className="w-10 h-10 flex items-center justify-center bg-[#1e293b] text-white rounded-lg font-black text-[11px] tracking-wider flex-shrink-0 shadow-sm">
                   PDF
@@ -920,13 +1021,13 @@ onClearFilters: () => {
                     {att.name}
                   </button>
                   {isDownloading && (
-                    <span className="text-[11px] text-[#5c6880] mt-0.5 block">Downloading…</span>
+                    <span className="text-[11px] text-[#6a6d70] mt-0.5 block">Downloading…</span>
                   )}
                 </div>
                 <button
                   onClick={() => handleDownload(att)}
                   disabled={isDownloading}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-[#5c6880] hover:text-[#0a6ed1] hover:bg-[#f0f7ff] transition-all cursor-pointer flex-shrink-0"
+                  className="w-8 h-8 flex items-center justify-center rounded-lg text-[#6a6d70] hover:text-[#0a6ed1] hover:bg-[#f0f7ff] transition-all cursor-pointer flex-shrink-0"
                   title="Download attachment">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
@@ -998,19 +1099,33 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
       {cancelSuccessAsn && (
         <CancelSuccessDialog asnId={cancelSuccessAsn} onDismiss={handleSuccessDismiss} />
       )}
+      {confirmOpen && (
+        <ConfirmAsnDialog
+          invoiceNumber={confirmInvoice} invoiceDate={confirmDate}
+          onNumberChange={setConfirmInvoice} onDateChange={setConfirmDate}
+          onOk={handleConfirmSubmit} onCancel={() => { if (!confirmLoading) setConfirmOpen(false) }}
+          loading={confirmLoading} error={confirmError} />
+      )}
+      {attachmentError && (
+        <MessageDialog title="Error" message="Atleast One attachment is required" buttonLabel="Close" onClose={() => setAttachmentError(false)} />
+      )}
+      {confirmedAsn && (
+        <MessageDialog title="ASN Confirmed" tone="success" buttonLabel="OK"
+          message={`ASN ${confirmedAsn} has been confirmed successfully.`} onClose={() => setConfirmedAsn(null)} />
+      )}
 
-      <div className="bg-[#f3f6fb] min-h-[calc(100vh-104px)]">
-        <div className="flex" style={{ minHeight: 'calc(100vh - 104px)' }}>
+      <div className="bg-[#f5f6f7] h-full">
+        <div className="flex h-full">
 
           {mobileSidebarOpen && (
             <div className="fixed inset-0 bg-black/40 z-40 md:hidden" onClick={() => setMobileSidebarOpen(false)} />
           )}
 
           {/* Mobile Drawer */}
-          <aside data-sidebar className={`fixed top-0 left-0 h-full w-[300px] bg-white border-r border-[#e4e9f1] flex flex-col z-50 md:hidden anim-drawer ${mobileSidebarOpen ? 'flex' : 'hidden'}`}>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#e4e9f1] bg-[#fafbfc]">
+          <aside data-sidebar className={`fixed top-0 left-0 h-full w-[300px] bg-white border-r border-[#e5e5e5] flex flex-col z-50 md:hidden anim-drawer ${mobileSidebarOpen ? 'flex' : 'hidden'}`}>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[#e5e5e5] bg-[#fafbfc]">
               <span className="text-[14px] font-bold text-[#0f2d59]">Advance Shipping Notes</span>
-              <button onClick={() => setMobileSidebarOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-lg text-[#5c6880] hover:text-[#cc1c14] hover:bg-[#fce8e6] transition-all cursor-pointer">
+              <button onClick={() => setMobileSidebarOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-lg text-[#6a6d70] hover:text-[#cc1c14] hover:bg-[#fce8e6] transition-all cursor-pointer">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
               </button>
             </div>
@@ -1018,28 +1133,28 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
           </aside>
 
           {/* Desktop Sidebar */}
-          <aside data-sidebar className={`hidden md:flex overflow-hidden flex-col bg-white border-r border-[#e4e9f1] sidebar-transition anim-slide-l flex-shrink-0 h-screen sticky top-0 ${sidebarCollapsed ? 'w-[56px]' : 'w-[310px] lg:w-[350px]'}`}>
+          <aside data-sidebar className={`hidden md:flex overflow-hidden flex-col bg-white border-r border-[#e5e5e5] sidebar-transition anim-slide-l flex-shrink-0 h-full ${sidebarCollapsed ? 'w-[56px]' : 'w-[310px] lg:w-[350px]'}`}>
             <SidebarContent {...sidebarProps} />
           </aside>
 
           {/* Main Content Area */}
-          <main className="flex-1 bg-[#f3f6fb] overflow-y-auto anim-slide-r min-w-0">
+          <main className="flex-1 bg-[#f5f6f7] overflow-y-auto h-full anim-slide-r min-w-0">
             {asn ? (
               <>
                 {/* Right Panel Header (Matching Screenshot 1 & 2) */}
-                <div className="px-4 sm:px-6 lg:px-10 pt-5 sm:pt-6 pb-5 border-b border-[#e4e9f1] bg-white">
+                <div className="px-4 sm:px-6 lg:px-10 pt-5 sm:pt-6 pb-5 border-b border-[#e5e5e5] bg-white">
                   <div className="flex items-center gap-3 mb-3 md:hidden">
                     <button data-sidebar-toggle onClick={() => setMobileSidebarOpen(true)}
-                      className="w-9 h-9 flex items-center justify-center rounded-lg border border-[#d9d9d9] text-[#5c6880] hover:text-[#0a6ed1] hover:border-[#0a6ed1] transition-all cursor-pointer">
+                      className="w-9 h-9 flex items-center justify-center rounded-lg border border-[#d9d9d9] text-[#6a6d70] hover:text-[#0a6ed1] hover:border-[#0a6ed1] transition-all cursor-pointer">
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
                     </button>
-                    <span className="text-[13px] font-semibold text-[#5c6880]">ASNs</span>
+                    <span className="text-[13px] font-semibold text-[#6a6d70]">ASNs</span>
                   </div>
 
                   <div className="flex flex-col gap-3">
                     {/* Top sub-bar: ASN label + Print */}
                     <div className="flex items-center justify-between">
-                      <div className="text-[12px] uppercase tracking-wider text-[#5c6880] font-bold min-h-[18px]">
+                      <div className="text-[12px] uppercase tracking-wider text-[#6a6d70] font-bold min-h-[18px]">
                         {asn.asnNum || asn.displayTitle ? `ASN - ${asn.displayTitle || asn.asnNum}` : ''}
                       </div>
 
@@ -1082,17 +1197,16 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
                         <h2 className="text-[24px] sm:text-[28px] font-extrabold text-[#0f2d59] tracking-tight min-h-[36px]">
                           {asn.displayTitle || asn.asnNum || ''}
                         </h2>
-                        {/* <div className="text-[14px] text-[#5c6880] font-medium mt-1">
-                          Plant: {asn.plantName || 'Sri City FG'} ({asn.plant || 'SR01'})
+                        {/* <div className="text-[14px] text-[#6a6d70] font-medium mt-1">
+                          Plant: {asn.plantName || asn.plant || ''}
                         </div> */}
-                        <div className="text-[14px] text-[#5c6880] font-medium mt-1">
-  {/* Plant: {asn.plantName || 'Sri City FG'} ({asn.plant || 'SR01'}) */}
+                        <div className="text-[14px] text-[#6a6d70] font-medium mt-1">
   Plant: {asn.plantName || asn.plant || '—'}
   {asn.plantName && asn.plant ? ` (${asn.plant})` : ''}
 </div>
 
 {asn.date && (
-  <div className="text-[13px] text-[#5c6880] font-medium mt-1">
+  <div className="text-[13px] text-[#6a6d70] font-medium mt-1">
     Date: {asn.date}
   </div>
 )}
@@ -1100,17 +1214,17 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
 
                       <div className="text-right">
                         <div className="text-[24px] sm:text-[28px] font-extrabold text-[#0f2d59] leading-tight">
-                          {Number(asn.amount || 10.00).toFixed(2)}
+                          {Number(asn.amount || 0).toFixed(2)}
                         </div>
-                        <div className="text-[11px] font-bold text-[#5c6880] tracking-wider uppercase">INR</div>
-                        {/* <div className="text-[13px] text-[#5c6880] font-medium mt-1">{asn.date || 'Nov 05, 2026'}</div> */}
+                        <div className="text-[11px] font-bold text-[#6a6d70] tracking-wider uppercase">INR</div>
+                        {/* <div className="text-[13px] text-[#6a6d70] font-medium mt-1">{asn.date || 'Nov 05, 2026'}</div> */}
                       </div>
                     </div>
                   </div>
                 </div>
 
                 {/* Tabs Bar (4 Circular Icon Tabs matching Screenshot 1-4) */}
-                <div className="px-4 sm:px-6 lg:px-10 pt-5 pb-0 border-b border-[#e4e9f1] bg-white">
+                <div className="px-4 sm:px-6 lg:px-10 pt-5 pb-0 border-b border-[#e5e5e5] bg-white">
                   <div className="flex items-end gap-6 sm:gap-10 overflow-x-auto">
                     {TABS.map((tab) => {
                       const isActive = activeTab === tab.key
@@ -1118,10 +1232,10 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
                         <button key={tab.key} onClick={() => setActiveTab(tab.key)}
                           className={`flex flex-col items-center pb-3 border-b-2 transition-all duration-200 flex-shrink-0 cursor-pointer ${isActive ? 'border-[#0a6ed1]' : 'border-transparent hover:border-[#d9d9d9]'}`}>
                           <div className={`w-11 h-11 rounded-full flex items-center justify-center mb-1.5 shadow-sm transition-all duration-200 ${isActive ? 'shadow-md scale-110' : 'hover:scale-105'}`}
-                            style={{ backgroundColor: isActive ? tab.color : '#f0f4f8' }}>
+                            style={{ backgroundColor: isActive ? tab.color : '#f5f6f7' }}>
                             {tab.icon(isActive)}
                           </div>
-                          <span className={`text-[13px] font-semibold whitespace-nowrap transition-colors ${isActive ? 'text-[#0a6ed1]' : 'text-[#5c6880] hover:text-[#16213a]'}`}>
+                          <span className={`text-[13px] font-semibold whitespace-nowrap transition-colors ${isActive ? 'text-[#0a6ed1]' : 'text-[#6a6d70] hover:text-[#32363a]'}`}>
                             {tab.label}
                           </span>
                         </button>
@@ -1132,9 +1246,27 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
 
                 {/* Active Tab Content */}
                 <div key={activeTab}>{tabContent[activeTab]?.()}</div>
+
+                {/* Draft ASN actions */}
+                {isDraftAsn && canPerformActions && (
+                  <div className="sticky bottom-0 z-10 flex items-center justify-end gap-2 px-4 sm:px-6 lg:px-10 py-3 bg-white border-t border-[#e5e5e5]">
+                    <button onClick={handleCancelClick}
+                      className="px-4 h-8 text-[13px] font-semibold text-[#cc1c14] bg-[#fce8e6] rounded-lg hover:bg-[#fbd5d1] transition-all cursor-pointer">
+                      Cancel
+                    </button>
+                    <button onClick={handleConfirmClick}
+                      className="px-4 h-8 text-[13px] font-semibold text-[#107e3e] bg-[#e8f5ec] rounded-lg hover:bg-[#d3ecdb] transition-all cursor-pointer">
+                      Confirm ASN
+                    </button>
+                    <button onClick={handleEditClick}
+                      className="px-4 h-8 text-[13px] font-semibold text-white bg-[#0a6ed1] rounded-lg hover:bg-[#085caf] transition-all cursor-pointer">
+                      Edit ASN
+                    </button>
+                  </div>
+                )}
               </>
             ) : (
-              <div className="flex flex-col items-center justify-center h-64 text-[#5c6880] anim-fade">
+              <div className="flex flex-col items-center justify-center h-64 text-[#6a6d70] anim-fade">
                 <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="mb-3 opacity-30">
                   <rect x="1" y="3" width="15" height="13" rx="1" /><path d="M16 8h4l3 3v5h-7V8z" />
                   <circle cx="5.5" cy="18.5" r="2.5" /><circle cx="18.5" cy="18.5" r="2.5" />

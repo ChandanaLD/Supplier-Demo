@@ -1,9 +1,6 @@
 /**
  * Attachment Upload Service
- * Set USE_MOCK to false once live SAP OData service is connected.
  */
-export const USE_MOCK = false
-
 const SA_ODATA_BASE = '/sap/opu/odata/sap/ZSB_PURCAHSE'
 
 async function fetchCsrfToken() {
@@ -42,13 +39,13 @@ export async function uploadAttachmentToSap({ asnNum, fisYear, file, csrfToken, 
     })
 
     if (!res.ok) {
-      console.warn(`[uploadAttachmentToSap] Attachment upload returned ${res.status}, continuing`)
+      throw new Error(`Attachment upload returned HTTP ${res.status}`)
     }
 
     return res
   } catch (err) {
-    console.warn('[uploadAttachmentToSap] Live upload error, continuing:', err.message)
-    return { ok: true, simulated: true }
+    console.error('[uploadAttachmentToSap] Upload failed:', err.message)
+    throw err
   }
 }
 
@@ -59,12 +56,6 @@ export async function uploadAllAttachments({ asnNum, fisYear, generalAttachments
   ]
 
   if (allAttachments.length === 0) return { uploaded: 0, failed: [] }
-
-  if (USE_MOCK) {
-    // Artificial small delay for realistic UX in demo
-    await new Promise(r => setTimeout(r, 300))
-    return { uploaded: allAttachments.length, failed: [] }
-  }
 
   const csrfToken = await fetchCsrfToken()
   let uploaded = 0
