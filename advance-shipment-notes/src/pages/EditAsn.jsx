@@ -217,8 +217,7 @@ export default function EditAsn() {
                   Purchase Order : {asn.purchaseOrder}
                 </h2>
                 <div className="text-[12px] sm:text-[13px] text-[#4b5563] mt-0.5">
-                  Plant : {asn.plantName || asn.plant || ''}
-                  {asn.plantName && asn.plant ? ` (${asn.plant})` : ''}
+                  Plant: {asn.plantName || asn.plant || ''}
                 </div>
                 <div className="text-[12px] sm:text-[13px] text-[#4b5563] mt-0.5">ASN : {asn.displayTitle || asn.asnNum}</div>
               </div>

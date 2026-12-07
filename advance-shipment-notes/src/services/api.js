@@ -38,6 +38,9 @@ const TRANS_MODE = { '01': 'By Road', '02': 'By Air', '03': 'By Ship', '04': 'By
 const num = (v) => Number(String(v ?? '').trim() || 0)
 const str = (v) => String(v ?? '').trim()
 
+// Escapes a value for an OData key predicate: Key='value' (same helper as the Create ASN post service)
+const keyVal = (v) => encodeURIComponent(String(v ?? '').replace(/'/g, "''"))
+
 const _poPlantCache = new Map()
 
 async function getPurchaseOrderPlant(poNo) {
@@ -219,6 +222,10 @@ function mapHeader(d, idx = 0) {
     isDraft: isDraftRow(d),
     invoiceDateIso: sapDateToIso(d.Invoicedate || d.Invoice_Date),
     vendor: resolvedVendor,
+    // The head row's OWN key, exactly as stored in ZP_PUR_ASN_HEAD. All writes (update / confirm / cancel)
+    // use these, never the display values that are later overwritten from the PO view.
+    headPath: (String(d.__metadata?.uri || '').match(/\/ZP_PUR_ASN_HEAD\(.+\)$/) || [''])[0],
+    rawKeys: { invoice: invNo, companyCode: company, supplierCode: supplier, asnNum: rawAsn },
     generalData: {
       supplierInvoice: invNo,
       baseDocument: baseDoc,
@@ -274,7 +281,6 @@ function mapItem(d) {
     material: str(d.Materialname || d.Mat_txt || d.Material),
     materialCode: str(d.Material),
     deliveryDate: formatSapDate(d.Shipmentdate || d.Delv_dt),
-    // storageLocation: str(d.Storageloc || d.Lgort || 'RM02'),
     storageLocation: str(d.Storageloc || d.Lgort || ''),
     poQty: num(d.Poqty),
     confirmedQty: num(d.Confirmedqty),
@@ -294,7 +300,7 @@ function mapItem(d) {
     quantity: qty,
     unit: str(d.Unit) || 'NO',
     amount: calculatedAmt > 0 ? calculatedAmt : num(d.Netprice),
-    hsnSac: str(d.Hsncode || d.HsnCode),            // remove the fake '84159000' fallback
+    hsnSac: str(d.Hsncode || d.HsnCode),
     igst:   num(d.Igst ?? d.igst),
     cgst:   num(d.Cgst ?? d.cgst),
     sgstUtgst: num(d.Sgst ?? d.sgst),
@@ -387,13 +393,28 @@ export function buildPartTag(asn, item, opts = {}) {
 function itemKeyPath(d) {
   const m = String(d.__metadata?.uri || '').match(/\/ZP_PUR_ASN_ITEM\(.+\)$/)
   if (m) return m[0]
-  const k = (v) => `'${str(v).replace(/'/g, "''")}'`
-  return `/ZP_PUR_ASN_ITEM(Companycode=${k(d.Companycode)},Suppliercode=${k(d.Suppliercode)},Asnnumber=${k(d.Asnnumber)},Asnitem=${k(d.Asnitem)})`
+  return `/ZP_PUR_ASN_ITEM(Companycode='${keyVal(d.Companycode)}',Suppliercode='${keyVal(d.Suppliercode)}',Asnnumber='${keyVal(d.Asnnumber)}',Asnitem='${keyVal(d.Asnitem)}')`
 }
 
-const headKeyPath = (asn, invoice = asn.invoice) => {
-  const k = (v) => `'${str(v).replace(/'/g, "''")}'`
-  return `/ZP_PUR_ASN_HEAD(Invoice=${k(invoice)},Companycode=${k(asn.companyCode)},Suppliercode=${k(asn.supplierCode)},Asnnumber=${k(asn.asnNum)})`
+// The key values as STORED on the head row (falls back to the display values only for old cached rows)
+const rawKeysOf = (asn) => ({
+  invoice: str(asn.rawKeys?.invoice ?? asn.invoice),
+  companyCode: str(asn.rawKeys?.companyCode ?? asn.companyCode),
+  supplierCode: str(asn.rawKeys?.supplierCode ?? asn.supplierCode),
+  asnNum: str(asn.rawKeys?.asnNum ?? asn.asnNum),
+})
+
+// Same key as the Create ASN save uses to set Issaved:
+// ZP_PUR_ASN_HEAD(Invoice='..',Companycode='..',Suppliercode='..',Asnnumber='..'), values URL-encoded.
+// When the row's own uri is known and the invoice is unchanged, that exact uri is used.
+const headKeyPath = (asn, invoice) => {
+  const r = rawKeysOf(asn)
+  const inv = invoice === undefined ? r.invoice : str(invoice)
+  if (asn.headPath && inv === r.invoice) return asn.headPath
+  return (
+    `/ZP_PUR_ASN_HEAD(Invoice='${keyVal(inv)}',Companycode='${keyVal(r.companyCode)}',` +
+    `Suppliercode='${keyVal(r.supplierCode)}',Asnnumber='${keyVal(r.asnNum)}')`
+  )
 }
 
 const toODataDate = (iso) => {
@@ -401,6 +422,7 @@ const toODataDate = (iso) => {
   return t ? `/Date(${Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10))})/` : null
 }
 
+// PATCH / POST / DELETE with CSRF (PATCH carries If-Match: *, like the Create ASN Issaved update)
 async function sendJson(method, path, csrfToken, body) {
   const res = await fetch(`${ODATA_BASE}${path}`, {
     method,
@@ -408,7 +430,7 @@ async function sendJson(method, path, csrfToken, body) {
       Accept: 'application/json',
       'Content-Type': 'application/json',
       'X-CSRF-Token': csrfToken,
-      ...(method === 'MERGE' ? { 'If-Match': '*' } : {}),
+      ...(method === 'PATCH' || method === 'MERGE' ? { 'If-Match': '*' } : {}),
       Loginid: authConfig.loginId,
       Logintype: authConfig.loginType,
     },
@@ -424,16 +446,21 @@ async function sendJson(method, path, csrfToken, body) {
 const fmtQty = (n) => String(Number(Math.max(0, n).toFixed(3)))
 
 /**
- * Writes the head of a draft ASN. Invoice number is part of the ZP_PUR_ASN_HEAD key, so a
- * changed invoice number creates the head under the new key and removes the old one.
- * confirm = true also turns the draft into a saved/confirmed ASN (Isdraft '', Issaved 'X').
+ * Writes the head of a draft ASN with the same fields the Create ASN save posts to ZP_PUR_ASN_HEAD
+ * (Invoice, Companycode, Suppliercode, Asnnumber, Purchaseorder, Plant, Invoicedate, Invoiceamount,
+ * Invoicevalue, Isdraft). Invoice number is part of the key, so a changed number creates the head under
+ * the new key and removes the old one.
+ * confirm = true also turns the draft into a saved ASN (Isdraft '', Issaved 'X'), like a normal Save.
  */
 async function writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, invoiceValue, confirm }) {
-  const missing = ['invoice', 'companyCode', 'supplierCode', 'asnNum'].filter((k) => !str(asn[k]))
+  const r = rawKeysOf(asn)
+  const missing = [
+    ['companyCode', r.companyCode], ['supplierCode', r.supplierCode], ['asnNum', r.asnNum],
+  ].filter(([, v]) => !v).map(([k]) => k)
   if (missing.length) throw new Error(`Missing ASN key fields (${missing.join(', ')}). Cannot update this ASN.`)
 
   const csrfToken = await fetchCsrfToken()
-  const newInvoice = str(invoiceNumber) || str(asn.invoice)
+  const newInvoice = str(invoiceNumber) || r.invoice
   const fields = {
     Invoiceamount: Number(invoiceAmount).toFixed(2),
     Invoicevalue: Number(invoiceValue).toFixed(2),
@@ -441,17 +468,17 @@ async function writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, 
   const odataDate = toODataDate(invoiceDate)
   if (odataDate) fields.Invoicedate = odataDate
 
-  if (newInvoice === str(asn.invoice)) {
-    await sendJson('MERGE', headKeyPath(asn), csrfToken, confirm ? { ...fields, Isdraft: '', Issaved: 'X' } : fields)
+  if (newInvoice === r.invoice) {
+    await sendJson('PATCH', headKeyPath(asn), csrfToken, confirm ? { ...fields, Isdraft: '', Issaved: 'X' } : fields)
     return
   }
 
   // Re-key: new head first, then remove the old one (roll back if that is not possible)
   await sendJson('POST', '/ZP_PUR_ASN_HEAD', csrfToken, {
     Invoice: newInvoice,
-    Companycode: str(asn.companyCode),
-    Suppliercode: str(asn.supplierCode),
-    Asnnumber: str(asn.asnNum),
+    Companycode: r.companyCode,
+    Suppliercode: r.supplierCode,
+    Asnnumber: r.asnNum,
     Purchaseorder: str(asn.purchaseOrder),
     Plant: str(asn.plant),
     ...fields,
@@ -463,7 +490,7 @@ async function writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, 
     await sendJson('DELETE', headKeyPath(asn, newInvoice), csrfToken).catch(() => {})
     throw new Error(`The invoice number of this draft could not be changed: ${err.message}`)
   }
-  if (confirm) await sendJson('MERGE', headKeyPath(asn, newInvoice), csrfToken, { Issaved: 'X' })
+  if (confirm) await sendJson('PATCH', headKeyPath(asn, newInvoice), csrfToken, { Issaved: 'X' })
 }
 
 export const asnApi = {
@@ -473,62 +500,57 @@ export const asnApi = {
   async listAsns({ search = '', plants = [] } = {}) {
     let rows = []
 
-    try {
-      const json = await odataGet('/ZP_PUR_ASN_HEAD?$format=json')
-      const results = json.d?.results || []
-      if (Array.isArray(results) && results.length > 0) {
-        const seenIds = new Set()
-        rows = results.map((r, idx) => {
-          const rawId = str(r.Asnnumber || r.Asn_Num || r.Asn_No || r.ASN)
-          if (!rawId || seenIds.has(rawId)) {
-            r.__isDuplicate = true
-          } else {
-            seenIds.add(rawId)
-          }
-          return mapHeader(r, idx)
-        })
-      }
-    } catch (err) {
-      // No mock fallback: surface the failure to the UI
-      throw err
+    const json = await odataGet('/ZP_PUR_ASN_HEAD?$format=json')
+    const results = json.d?.results || []
+    if (Array.isArray(results) && results.length > 0) {
+      const seenIds = new Set()
+      rows = results.map((r, idx) => {
+        const rawId = str(r.Asnnumber || r.Asn_Num || r.Asn_No || r.ASN)
+        if (!rawId || seenIds.has(rawId)) {
+          r.__isDuplicate = true
+        } else {
+          seenIds.add(rawId)
+        }
+        return mapHeader(r, idx)
+      })
     }
 
-// Resolve missing plant information from the PO item CDS
-const poNumbers = [
-  ...new Set(
-    rows
-      .filter(r => r.purchaseOrder && (!r.plant || !r.plantName))
-      .map(r => r.purchaseOrder)
-  )
-]
+    // Resolve missing plant information from the PO item CDS
+    const poNumbers = [
+      ...new Set(
+        rows
+          .filter(r => r.purchaseOrder && (!r.plant || !r.plantName))
+          .map(r => r.purchaseOrder)
+      )
+    ]
 
-await Promise.all(
-  poNumbers.map(async po => {
-    const info = await getPurchaseOrderPlant(po)
-    if (!info) return
+    await Promise.all(
+      poNumbers.map(async po => {
+        const info = await getPurchaseOrderPlant(po)
+        if (!info) return
 
-    rows
-      .filter(r => r.purchaseOrder === po)
-      .forEach(r => {
-        if (!r.plant && info.plant) {
-          r.plant = info.plant
-        }
+        rows
+          .filter(r => r.purchaseOrder === po)
+          .forEach(r => {
+            if (!r.plant && info.plant) {
+              r.plant = info.plant
+            }
 
-        if (
-          (!r.plantName || r.plantName.startsWith('Plant (')) &&
-          (!info.plant || info.plant === r.plant)
-        ) {
-          r.plantName = info.plantName
-        }
+            if (
+              (!r.plantName || r.plantName.startsWith('Plant (')) &&
+              (!info.plant || info.plant === r.plant)
+            ) {
+              r.plantName = info.plantName
+            }
 
-        r.generalData = {
-          ...r.generalData,
-          plant: r.plant,
-          plantName: r.plantName,
-        }
+            r.generalData = {
+              ...r.generalData,
+              plant: r.plant,
+              plantName: r.plantName,
+            }
+          })
       })
-  })
-)
+    )
 
     // Cache all rows so each unique item can be selected individually without collisions
     rows.forEach(r => _cachedAsns.set(r.id, r))
@@ -548,31 +570,26 @@ await Promise.all(
       )
     }
 
-    // if (plants.length) {
-    //   rows = rows.filter(a => plants.includes(a.plant))
-    // }
-
-    // return rows
     if (plants.length) {
-  rows = rows.filter(a => plants.includes(a.plant))
-}
+      rows = rows.filter(a => plants.includes(a.plant))
+    }
 
-// Sort ASN numbers in descending order
-rows.sort((a, b) => {
-  const asnA = String(a.asnNum || '').trim()
-  const asnB = String(b.asnNum || '').trim()
+    // Sort ASN numbers in descending order
+    rows.sort((a, b) => {
+      const asnA = String(a.asnNum || '').trim()
+      const asnB = String(b.asnNum || '').trim()
 
-  if (!asnA && !asnB) return 0
-  if (!asnA) return 1
-  if (!asnB) return -1
+      if (!asnA && !asnB) return 0
+      if (!asnA) return 1
+      if (!asnB) return -1
 
-  return asnB.localeCompare(asnA, undefined, {
-    numeric: true,
-    sensitivity: 'base'
-  })
-})
+      return asnB.localeCompare(asnA, undefined, {
+        numeric: true,
+        sensitivity: 'base'
+      })
+    })
 
-return rows
+    return rows
   },
 
   /**
@@ -588,42 +605,46 @@ return rows
 
     if (rawAsnNum) {
       try {
-        // 1. Fetch Header
+        // 1. Fetch Header (prefer the row with the same invoice when several share the ASN number)
         const headFilter = encodeURIComponent(`Asnnumber eq '${rawAsnNum}'`)
         const headJson = await odataGet(`/ZP_PUR_ASN_HEAD?$filter=${headFilter}&$format=json`)
         const headResults = headJson.d?.results || []
         if (headResults.length > 0) {
-          const fresh = mapHeader(headResults[0])
+          const wantInv = str(headerObj?.rawKeys?.invoice ?? headerObj?.invoice)
+          const row = headResults.find((x) => str(x.Invoice) === wantInv) || headResults[0]
+          const fresh = mapHeader(row)
           headerObj = { ...headerObj, ...fresh, id }
         }
-        // Get Company Code, Supplier Name and Supplier Location from PO
-const poNo = headerObj?.purchaseOrder
 
-if (poNo) {
-  const poFilter = encodeURIComponent(`PurchaseOrder eq '${poNo}'`)
-  const poJson = await odataGet(
-    `/ZCDS_PURCHASE_HEADER?$filter=${poFilter}&$format=json`
-  )
-  const po = poJson.d?.results?.[0]
+        // Company Code, Supplier Name and Supplier Location for the header strip come from the PO.
+        // They are DISPLAY values only: the head key for writes is kept in headerObj.rawKeys / headPath.
+        const poNo = headerObj?.purchaseOrder
 
-  if (po) {
-    headerObj.companyCode = str(po.CompanyCode)
-    headerObj.companyCodeName = str(po.CompanyCodeName)
-    headerObj.supplierCode = str(po.Supplier)
-    headerObj.supplierName = str(po.SupplierFullName || po.Supplier)
-    headerObj.vendor = headerObj.supplierName
-    headerObj.supplierLocation = str(po.supplieraddress || po.SupplierAddress)
+        if (poNo) {
+          const poFilter = encodeURIComponent(`PurchaseOrder eq '${poNo}'`)
+          const poJson = await odataGet(
+            `/ZCDS_PURCHASE_HEADER?$filter=${poFilter}&$format=json`
+          )
+          const po = poJson.d?.results?.[0]
 
-    headerObj.generalData = {
-      ...headerObj.generalData,
-      companyCode: headerObj.companyCode,
-      companyCodeName: headerObj.companyCodeName,
-      supplierCode: headerObj.supplierCode,
-      supplierName: headerObj.supplierName,
-      supplierLocation: headerObj.supplierLocation,
-    }
-  }
-}
+          if (po) {
+            headerObj.companyCode = str(po.CompanyCode)
+            headerObj.companyCodeName = str(po.CompanyCodeName)
+            headerObj.supplierCode = str(po.Supplier)
+            headerObj.supplierName = str(po.SupplierFullName || po.Supplier)
+            headerObj.vendor = headerObj.supplierName
+            headerObj.supplierLocation = str(po.supplieraddress || po.SupplierAddress)
+
+            headerObj.generalData = {
+              ...headerObj.generalData,
+              companyCode: headerObj.companyCode,
+              companyCodeName: headerObj.companyCodeName,
+              supplierCode: headerObj.supplierCode,
+              supplierName: headerObj.supplierName,
+              supplierLocation: headerObj.supplierLocation,
+            }
+          }
+        }
 
         // 2. Fetch Items
         const itemFilter = encodeURIComponent(`Asnnumber eq '${rawAsnNum}'`)
@@ -651,31 +672,31 @@ if (poNo) {
     // No header found in the backend: nothing to show (no mock details)
     if (!headerObj) return null
 
-// Resolve plant for the selected ASN using its Purchase Order
-if (
-  headerObj?.purchaseOrder &&
-  (!headerObj.plant || !headerObj.plantName)
-) {
-  const plantInfo = await getPurchaseOrderPlant(
-    headerObj.purchaseOrder
-  )
+    // Resolve plant for the selected ASN using its Purchase Order
+    if (
+      headerObj?.purchaseOrder &&
+      (!headerObj.plant || !headerObj.plantName)
+    ) {
+      const plantInfo = await getPurchaseOrderPlant(
+        headerObj.purchaseOrder
+      )
 
-  if (plantInfo) {
-    if (!headerObj.plant) {
-      headerObj.plant = plantInfo.plant
-    }
+      if (plantInfo) {
+        if (!headerObj.plant) {
+          headerObj.plant = plantInfo.plant
+        }
 
-    if (!headerObj.plantName) {
-      headerObj.plantName = plantInfo.plantName
-    }
+        if (!headerObj.plantName) {
+          headerObj.plantName = plantInfo.plantName
+        }
 
-    headerObj.generalData = {
-      ...headerObj.generalData,
-      plant: headerObj.plant,
-      plantName: headerObj.plantName,
+        headerObj.generalData = {
+          ...headerObj.generalData,
+          plant: headerObj.plant,
+          plantName: headerObj.plantName,
+        }
+      }
     }
-  }
-}
 
     headerObj.items = itemRows
 
@@ -685,7 +706,7 @@ if (
       headerObj.attachments = extractedAtts
     }
 
-        // 4. Compute Tax Summary from item rows
+    // 4. Compute Tax Summary from item rows
     const sum = (k) => itemRows.reduce((acc, it) => acc + (Number(it[k]) || 0), 0)
     const baseTotal = sum('amount')
     const igst = sum('igst')
@@ -731,162 +752,73 @@ if (
     return { success: true, id }
   },
 
-  // async cancelAsn(id) {
-  //   const csrfToken = await fetchCsrfToken()
-  //   try {
-  //     const res = await fetch(`${ODATA_BASE}/ZP_PUR_ASN_HEAD('${id}')`, {
-  //       method: 'DELETE',
-  //       headers: {
-  //         Accept: 'application/json',
-  //         'X-CSRF-Token': csrfToken,
-  //         Loginid: authConfig.loginId,
-  //         Logintype: authConfig.loginType,
-  //       },
-  //       credentials: 'include',
-  //     })
-  //     if (!res.ok) console.warn('[ASN] Delete returned status:', res.status)
-  //   } catch (err) {
-  //     console.warn('[ASN] Cancel API failed:', err)
-  //   }
-  //   return { success: true, id }
-  // },
+  async cancelAsn(id) {
+    const asn = _cachedAsns.get(id)
 
-async cancelAsn(id) {
-  let asn = _cachedAsns.get(id)
-
-  if (!asn) {
-    throw new Error(`ASN details not found for ${id}`)
-  }
-
-  // If companyCode is missing from list view, fallback to standard or fetch
-  const companyCode = str(asn.companyCode)
-
-  const keyFields = {
-    Invoice: asn.invoice,
-    Companycode: companyCode,
-    Suppliercode: asn.supplierCode,
-    Asnnumber: asn.asnNum,
-  }
-
-  if (Object.values(keyFields).some(v => !str(v))) {
-    throw new Error('Missing ASN key fields. Cannot cancel this ASN.')
-  }
-
-  const key = Object.entries(keyFields)
-    .map(([name, value]) =>
-      `${name}='${str(value).replace(/'/g, "''")}'`
-    )
-    .join(',')
-
-  const csrfToken = await fetchCsrfToken()
-
-  // 1. Cancel ASN Header in ZP_PUR_ASN_HEAD
-  const res = await fetch(
-    `${ODATA_BASE}/ZP_PUR_ASN_HEAD(${key})`,
-    {
-      method: 'MERGE',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': csrfToken,
-        'If-Match': '*',
-        Loginid: authConfig.loginId,
-        Logintype: authConfig.loginType,
-      },
-      credentials: 'include',
-      body: JSON.stringify({
-        Iscancel: 'X',
-      }),
-    }
-  )
-
-  if (!res.ok) {
-    const errorText = await res.text()
-    throw new Error(`ASN cancellation failed (${res.status}): ${errorText}`)
-  }
-
-  // 2. Fetch Item records from ZP_PUR_ASN_ITEM to restore quantities back to Available
-  let itemsToUpdate = []
-  if (asn.asnNum) {
-    try {
-      const itemJson = await odataGet(
-        `/ZP_PUR_ASN_ITEM?$filter=${encodeURIComponent(`Asnnumber eq '${asn.asnNum}'`)}&$format=json`
-      )
-      itemsToUpdate = itemJson.d?.results || []
-    } catch (err) {
-      console.warn('[ASN] Could not fetch items by Asnnumber:', err.message)
-    }
-  }
-
-  if (itemsToUpdate.length === 0 && asn.invoice) {
-    try {
-      const itemJson = await odataGet(
-        `/ZP_PUR_ASN_ITEM?$filter=${encodeURIComponent(`Invoice eq '${asn.invoice}'`)}&$format=json`
-      )
-      itemsToUpdate = itemJson.d?.results || []
-    } catch (err) {
-      console.warn('[ASN] Could not fetch items by Invoice:', err.message)
-    }
-  }
-
-  // 3. Loop through each item and MERGE to set Asnavlqty = 0.00 and Iscancel = 'X'
-  for (const rawItem of itemsToUpdate) {
-    let targetPath = ''
-    if (rawItem.__metadata?.uri) {
-      const match = rawItem.__metadata.uri.match(/\/ZP_PUR_ASN_ITEM\(.+\)/)
-      if (match) targetPath = match[0]
-    }
-    if (!targetPath) {
-      const itemKeyParts = [
-        `Companycode='${str(rawItem.Companycode || companyCode).replace(/'/g, "''")}'`,
-        `Suppliercode='${str(rawItem.Suppliercode || asn.supplierCode).replace(/'/g, "''")}'`,
-        `Asnnumber='${str(rawItem.Asnnumber || asn.asnNum).replace(/'/g, "''")}'`,
-        `Asnitem='${str(rawItem.Asnitem || '00010').replace(/'/g, "''")}'`,
-      ]
-      targetPath = `/ZP_PUR_ASN_ITEM(${itemKeyParts.join(',')})`
+    if (!asn) {
+      throw new Error(`ASN details not found for ${id}`)
     }
 
-    try {
-      const itemRes = await fetch(`${ODATA_BASE}${targetPath}`, {
-        method: 'MERGE',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': csrfToken,
-          'If-Match': '*',
-          Loginid: authConfig.loginId,
-          Logintype: authConfig.loginType,
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          Asnavlqty: '0.00',
-          Asncreatedqty: '0.00'
-        }),
-      })
+    const r = rawKeysOf(asn)
+    if (!r.companyCode || !r.supplierCode || !r.asnNum) {
+      throw new Error('Missing ASN key fields. Cannot cancel this ASN.')
+    }
 
-      if (!itemRes.ok) {
-        const itemErr = await itemRes.text()
-        console.warn(`[ASN] Failed to zero item ${targetPath} (${itemRes.status}):`, itemErr)
+    const csrfToken = await fetchCsrfToken()
+
+    // 1. Cancel ASN Header in ZP_PUR_ASN_HEAD (same key + PATCH as the Create ASN Issaved update)
+    await sendJson('PATCH', headKeyPath(asn), csrfToken, { Iscancel: 'X' })
+
+    // 2. Fetch Item records from ZP_PUR_ASN_ITEM to restore quantities back to Available
+    let itemsToUpdate = []
+    if (r.asnNum) {
+      try {
+        const itemJson = await odataGet(
+          `/ZP_PUR_ASN_ITEM?$filter=${encodeURIComponent(`Asnnumber eq '${r.asnNum}'`)}&$format=json`
+        )
+        itemsToUpdate = itemJson.d?.results || []
+      } catch (err) {
+        console.warn('[ASN] Could not fetch items by Asnnumber:', err.message)
       }
-    } catch (err) {
-      console.warn(`[ASN] Item MERGE error for ${targetPath}:`, err.message)
     }
-  }
 
-  // 4. Update in-memory cache
-  asn.status = 'Cancelled'
-  asn.statusColor = 'red'
-  asn.isCancel = 'X'
-  if (Array.isArray(asn.items)) {
-    asn.items.forEach(it => {
-      it.asnAvlQty = 0
-      it.asnCreatedQty = 0
-    })
-  }
-  _cachedAsns.set(id, asn)
+    if (itemsToUpdate.length === 0 && r.invoice) {
+      try {
+        const itemJson = await odataGet(
+          `/ZP_PUR_ASN_ITEM?$filter=${encodeURIComponent(`Invoice eq '${r.invoice}'`)}&$format=json`
+        )
+        itemsToUpdate = itemJson.d?.results || []
+      } catch (err) {
+        console.warn('[ASN] Could not fetch items by Invoice:', err.message)
+      }
+    }
 
-  return { success: true, id }
-},
+    // 3. Zero the quantities of every item
+    for (const rawItem of itemsToUpdate) {
+      try {
+        await sendJson('PATCH', itemKeyPath(rawItem), csrfToken, {
+          Asnavlqty: '0.00',
+          Asncreatedqty: '0.00',
+        })
+      } catch (err) {
+        console.warn(`[ASN] Failed to zero item ${str(rawItem.Asnitem)}:`, err.message)
+      }
+    }
+
+    // 4. Update in-memory cache
+    asn.status = 'Cancelled'
+    asn.statusColor = 'red'
+    asn.isCancel = 'X'
+    if (Array.isArray(asn.items)) {
+      asn.items.forEach(it => {
+        it.asnAvlQty = 0
+        it.asnCreatedQty = 0
+      })
+    }
+    _cachedAsns.set(id, asn)
+
+    return { success: true, id }
+  },
 
   /**
    * Save changes made in Edit ASN to a draft. `items` = [{ itemNo, avlAsnQty }] for every row;
@@ -910,7 +842,7 @@ async cancelAsn(id) {
       invoiceAmount += newQty * price + tax(it.igst) + tax(it.cgst) + tax(it.sgstUtgst)
 
       if (newQty !== oldQty) {
-        await sendJson('MERGE', it.itemKeyPath, csrfToken, {
+        await sendJson('PATCH', it.itemKeyPath, csrfToken, {
           Asnavlqty: fmtQty(newQty),
           Remainingasnqty: fmtQty((Number(it.confirmedQty) || 0) - ((Number(it.asnCreatedQty) || 0) + newQty)),
           Igst: tax(it.igst).toFixed(2),

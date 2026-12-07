@@ -1070,12 +1070,9 @@ export default function ScheduleRelease() {
     ? `${agreement.companyCode || ''}${agreement.companyCodeName ? ` (${agreement.companyCodeName})` : ''}`
     : ''
 
-  const currentSupplier = agreement
-    ? (agreement.vendor ? `${agreement.vendor}${agreement.vendorNo && !agreement.vendor.includes(agreement.vendorNo) ? ` (${agreement.vendorNo})` : ''}` : agreement.vendorNo)
-    : activeSupplier || ''
+  const currentSupplier = agreement?.vendorName || ''
 
-  const currentLocation = agreement?.vendorAddress || (agreement?.plantName ? `${agreement.plantName}${agreement.plant ? ` (${agreement.plant})` : ''}` : (agreement?.plant || ''))
-
+const currentLocation = agreement?.vendorAddress || ''
   return (
     <PageLayout
       companyCode={currentCompany}

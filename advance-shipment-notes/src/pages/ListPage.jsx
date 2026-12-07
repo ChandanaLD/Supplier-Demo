@@ -300,6 +300,7 @@ onClearFilters,
               return (
                 <button
                   key={a.id || `asn-${idx}`}
+                  data-asn-id={a.id}
                   onClick={() => onSelectAsn(a.id)}
                   className={`w-full text-left px-4 py-3.5 border-b border-[#e5e5e5] transition-all duration-200 border-l-4 cursor-pointer ${
                     isSelected
@@ -460,17 +461,26 @@ onClearFilters,
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════
+
+function readAsnParam() {
+  const asnParam = new URLSearchParams(window.location.search).get('asn')
+  return String(asnParam || '').split('/')[0].trim()
+}
+
+
 export default function AdvanceShippingNote() {
   const navigate = useNavigate()
   const canPerformActions = true
+  const pendingAsnRef = useRef(undefined)
+  if (pendingAsnRef.current === undefined) pendingAsnRef.current = readAsnParam() || null
 
   const [asns, setAsns] = useState([])
   const [asn, setAsn] = useState(null)
   const [selectedAsnId, setSelectedAsnId] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => !!pendingAsnRef.current)
   const [error, setError] = useState(null)
   const [downloadingFile, setDownloadingFile] = useState(null)
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useState(() => pendingAsnRef.current || '')
   const [selectedPlants, setSelectedPlants] = useState([])
   const [filterOpen, setFilterOpen] = useState(false)
   const [selectedStatuses, setSelectedStatuses] = useState([])
@@ -495,11 +505,7 @@ export default function AdvanceShippingNote() {
   const filterRef = useRef(null)
 
   // Read ?asn= param on mount
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const asnParam = params.get('asn')
-    if (asnParam) { setSelectedAsnId(asnParam); setSearchQuery(asnParam) }
-  }, [])
+
 
   // ── Fetch list ──────────────────────────────────────────────
   useEffect(() => {
@@ -514,8 +520,28 @@ export default function AdvanceShippingNote() {
   // }, [searchQuery, selectedPlants])
   }, [searchQuery])
 
+    useEffect(() => {
+    const pending = pendingAsnRef.current
+    if (!pending || loading) return
+    if (searchQuery !== pending) return // list not yet fetched for the linked number
+    pendingAsnRef.current = null
+    // Drop ?asn= from the address bar so a later refresh doesn't jump back to it.
+    const url = new URL(window.location.href)
+    url.searchParams.delete('asn')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+    const match = asns.find(a => sameAsn(a.asnNum, pending))
+    if (!match) return // search stays filled; sidebar shows its usual empty state
+    setSelectedAsnStatus({ status: match.status, statusColor: match.statusColor })
+    setSelectedAsnId(match.id)
+    requestAnimationFrame(() => {
+      document.querySelector(`[data-asn-id="${CSS.escape(match.id)}"]`)?.scrollIntoView({ block: 'nearest' })
+    })
+  }, [asns, loading, searchQuery])
+
+
   // ── Auto-select first ASN ───────────────────────────────────
   useEffect(() => {
+    if (pendingAsnRef.current) return 
     if (!selectedAsnId && asns.length > 0) {
       const first = asns[0]
       setSelectedAsnId(first.id)
@@ -1201,15 +1227,14 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
                           Plant: {asn.plantName || asn.plant || ''}
                         </div> */}
                         <div className="text-[14px] text-[#6a6d70] font-medium mt-1">
-  Plant: {asn.plantName || asn.plant || '—'}
-  {asn.plantName && asn.plant ? ` (${asn.plant})` : ''}
-</div>
+                        Plant: {asn.plantName || asn.plant || ''}
+                          </div>
 
-{asn.date && (
-  <div className="text-[13px] text-[#6a6d70] font-medium mt-1">
-    Date: {asn.date}
-  </div>
-)}
+                          {asn.date && (
+                            <div className="text-[13px] text-[#6a6d70] font-medium mt-1">
+                              Date: {asn.date}
+                            </div>
+                          )}
                       </div>
 
                       <div className="text-right">

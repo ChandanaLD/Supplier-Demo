@@ -407,7 +407,7 @@ function mapPoItem(raw) {
 
     hsnCode: str(
       raw.CommodityCode ||
-      raw.Hsn_Code
+      raw.HSNCode
     ),
 
     poQty: trimNum(

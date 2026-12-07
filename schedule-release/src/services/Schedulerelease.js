@@ -31,9 +31,11 @@ function mapHeader(h, plant = '') {
     date: sapDateDisplay(toSap8(h.PurchasingDocumentOrderDate) || toSap8(h.CreationDate)),
     type: str(h.PurchasingDocumentType),
     vendor: str(h.Supplier),
-    vendorNo: str(h.Supplier),
-    currency: str(h.DocumentCurrency) || 'INR',
-    companyCode: str(h.CompanyCode),
+vendorNo: str(h.Supplier),
+vendorName: str(h.SupplierFullName),
+vendorAddress: str(h.supplieraddress),
+currency: str(h.DocumentCurrency) || 'INR',
+companyCode: str(h.CompanyCode),
     validFrom: sapDateDisplay(toSap8(h.ValidityStartDate)),
     validTo: sapDateDisplay(toSap8(h.ValidityEndDate)),
     asnFlag: '',
@@ -128,8 +130,7 @@ const liveApi = {
     const [heads, itemPlants] = await Promise.all([
       odataGet(HEAD, {
         filter: vendorNo ? `Supplier eq ${q(vendorNo)}` : '',
-        select: 'SchedulingAgreement,Supplier,PurchasingDocumentType,PurchasingDocumentOrderDate,CreationDate,DocumentCurrency,CompanyCode,ValidityStartDate,ValidityEndDate',
-        orderby: 'SchedulingAgreement desc',
+select: 'SchedulingAgreement,Supplier,SupplierFullName,supplieraddress,PurchasingDocumentType,PurchasingDocumentOrderDate,CreationDate,DocumentCurrency,CompanyCode,ValidityStartDate,ValidityEndDate',        orderby: 'SchedulingAgreement desc',
       }),
       odataGet(ITEM, { select: 'SchedulingAgreement,Plant' }),
     ])
