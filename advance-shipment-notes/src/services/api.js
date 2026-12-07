@@ -559,8 +559,11 @@ async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
     if (!t) return null
 
     const created = splitSapTimestamp(t.CreatedAt)
+    const createdAt = parseSapTimestamp(t.CreatedAt)
     return {
       trackingNo: str(t.TrackingId),
+      // Year for the Goods Movement link (same rule as GM's trackingYearOf: Trackingyear, else created year)
+      trackingYear: str(t.Trackingyear) || (createdAt && !isNaN(createdAt.getTime()) ? String(createdAt.getFullYear()) : ''),
       driverName: str(t.DriverName),
       contactNumber: str(t.ContactNumber),
       transporterName: str(t.TransporterName),

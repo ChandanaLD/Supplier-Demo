@@ -1,5 +1,5 @@
 import React from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import GoodsMovement from './pages/GoodsMovement.jsx'
 import CreateMovement from './pages/createMovement.jsx'
 import { UserProvider } from './context/UserContext.jsx'
@@ -36,6 +36,13 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+// Any unknown path goes to the list, keeping the query string so links such as
+// /goodsmovementui/index.html?tracking=0000000047 (from the ASN app) still open that tracking.
+function RedirectHome() {
+  const location = useLocation()
+  return <Navigate to={{ pathname: '/', search: location.search }} replace />
+}
+
 // On BTP the app is served under /goodsmovementui; locally (npm run dev) it's at /
 export default function App() {
   return (
@@ -44,6 +51,7 @@ export default function App() {
         <BrowserRouter basename={import.meta.env.PROD ? '/goodsmovementui' : '/'}>
           <Routes>
             <Route path="/" element={<GoodsMovement />} />
+            <Route path="/index.html" element={<GoodsMovement />} />
             <Route path="/create-movement" element={<CreateMovement />} />
             <Route path="/create" element={<CreateMovement />} />
 
@@ -51,7 +59,7 @@ export default function App() {
             <Route path="/shipment/GoodsMovement" element={<GoodsMovement />} />
             <Route path="/shipment/GoodsMovement/create-movement" element={<CreateMovement />} />
 
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<RedirectHome />} />
           </Routes>
         </BrowserRouter>
       </UserProvider>

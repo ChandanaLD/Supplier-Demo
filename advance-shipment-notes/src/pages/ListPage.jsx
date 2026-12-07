@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import PageLayout from '../layouts/PageLayout.jsx'
-import { PORTAL_URL } from '../config/app.js'
+import { PORTAL_URL, getGoodsMovementUrl } from '../config/app.js'
 import { asnApi, buildPartTag, sameAsn } from '../services/api.js'
 import { previewPartTags } from '../services/challan.js'
 
@@ -975,7 +975,7 @@ onClearFilters: () => {
                 {trackingNum ? (
                   <span
                     className="text-[15px] font-bold text-[#0a6ed1] cursor-pointer hover:underline inline-flex items-center gap-1.5"
-                    onClick={() => navigate(`/shipment/GoodsMovement/goods-movement?track=${encodeURIComponent(trackingNum)}`)}>
+                    onClick={() => { window.location.href = getGoodsMovementUrl(trackingNum, s.trackingYear) }}>
                     {trackingNum}
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" /></svg>
                   </span>

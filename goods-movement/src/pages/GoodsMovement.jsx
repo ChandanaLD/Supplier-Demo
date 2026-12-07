@@ -25,6 +25,17 @@ const TIMELINE_STEPS = [
   { key: 'completed',      label: 'Completed',       Icon: Building     },
 ]
 
+// Link from the ASN app: ?tracking=0000000047&year=2026 ("0000000047/2026" also accepted; old name ?track=)
+function readTrackingParam() {
+  const params = new URLSearchParams(window.location.search)
+  const [no, yearInPath] = String(params.get('tracking') || params.get('track') || '').split('/')
+  const trackingNo = String(no || '').trim()
+  if (!trackingNo) return null
+  return { trackingNo, year: String(params.get('year') || yearInPath || '').trim() }
+}
+
+const stripZeros = (v) => String(v ?? '').trim().replace(/^0+/, '')
+
 export default function GoodsMovement() {
   const { loginId, loginType } = useUser()
 
@@ -35,7 +46,11 @@ export default function GoodsMovement() {
   const [trackings, setTrackings] = useState([])
   const [tracking, setTracking] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
-  const [searchQuery, setSearchQuery] = useState('')
+  // Tracking from the link, waiting to be selected once the sidebar list has loaded.
+  const pendingTrackRef = useRef(undefined)
+  if (pendingTrackRef.current === undefined) pendingTrackRef.current = readTrackingParam()
+  // A linked tracking number starts in the sidebar search, so the list shows that tracking.
+  const [searchQuery, setSearchQuery] = useState(() => pendingTrackRef.current?.trackingNo || '')
   const [activeTab, setActiveTab] = useState('timeline') // 'timeline' | 'asn'
   const [timelinePage, setTimelinePage] = useState(0) // 0: Page 1, 1: Page 2
   const [showCreateMovement, setShowCreateMovement] = useState(false)
@@ -116,7 +131,24 @@ export default function GoodsMovement() {
       .then((data) => {
         if (!cancelled) {
           setTrackings(data)
-          if (data.length && !selectedId) {
+          const pending = pendingTrackRef.current
+          if (pending) {
+            // Linked tracking: pick the matching row (leading zeros ignored, year if given; list is newest first)
+            pendingTrackRef.current = null
+            const url = new URL(window.location.href)
+            url.searchParams.delete('tracking'); url.searchParams.delete('track'); url.searchParams.delete('year')
+            window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+            const match = data.find((t) =>
+              stripZeros(t.trackingNo) === stripZeros(pending.trackingNo) &&
+              (!pending.year || !t.year || String(t.year) === pending.year))
+            if (match) {
+              setSelectedId(match.id)
+              requestAnimationFrame(() => {
+                document.querySelector(`[data-track-id="${CSS.escape(match.id)}"]`)?.scrollIntoView({ block: 'nearest' })
+              })
+            }
+            // No match: search stays filled and the sidebar shows its usual empty state
+          } else if (data.length && !selectedId) {
             setSelectedId(data[0].id)
           }
         }
@@ -433,6 +465,7 @@ export default function GoodsMovement() {
               return (
                 <button
                   key={t.id}
+                  data-track-id={t.id}
                   onClick={() => {
                     setSelectedId(t.id)
                     setMobileSidebarOpen(false)
@@ -607,6 +640,7 @@ export default function GoodsMovement() {
                 return (
                   <button
                     key={t.id}
+                    data-track-id={t.id}
                     onClick={() => setSelectedId(t.id)}
                     className={`w-full text-left px-4 py-3 border-b border-[#e4e9f1] transition-colors cursor-pointer ${
                       isSelected
