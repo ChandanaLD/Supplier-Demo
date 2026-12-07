@@ -1,4 +1,3 @@
-import { MOCK_ASN_HELP, MOCK_FIXED_BINS } from '../data/mockData.js'
 
 const SRV = '/sap/opu/odata/sap/ZSB_TRACKING'
 const ASN_ODATA_SRV = '/sap/opu/odata/sap/ZSB_PURCAHSE'
@@ -95,6 +94,48 @@ async function fetchCsrfToken() {
   } catch {
     return ''
   }
+}
+
+// Readable message from a SAP OData error body (same helper as Gate In / Gate Out)
+function extractSapError(responseText, method, status) {
+  try {
+    const errJson = JSON.parse(responseText)
+    const details = errJson?.error?.innererror?.errordetails
+    if (Array.isArray(details) && details.length > 0) {
+      const errDetail = details.find((d) => d.severity === 'error') || details[0]
+      if (errDetail?.message) return errDetail.message
+    }
+    if (errJson?.error?.message?.value) return errJson.error.message.value
+    if (typeof errJson?.error?.message === 'string') return errJson.error.message
+    if (errJson?.MESSAGE || errJson?.message) return errJson.MESSAGE || errJson.message
+  } catch {
+    /* not JSON */
+  }
+  return `${method} ${status}: ${String(responseText || '').slice(0, 200)}`
+}
+
+// MERGE (partial update) with If-Match *, refetch the CSRF token once on 403
+async function odataMerge(path, body) {
+  const send = async (token) =>
+    fetch(`${SRV}${path}`, {
+      method: 'MERGE',
+      headers: {
+        ...getHeaders(),
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': token,
+        'If-Match': '*',
+      },
+      credentials: 'include',
+      body: JSON.stringify(body),
+    })
+
+  let res = await send(await fetchCsrfToken())
+  if (res.status === 403) res = await send(await fetchCsrfToken())
+  if (!res.ok) {
+    const t = await res.text().catch(() => '')
+    throw new Error(extractSapError(t, 'MERGE', res.status))
+  }
+  return true
 }
 
 export const createMovementApi = {
@@ -224,18 +265,7 @@ export const createMovementApi = {
       console.warn('[CreateMovement.searchAsns] Active ASN fetch error:', err.message)
     }
 
-    // Local dev mock fallback
-    let results = [...MOCK_ASN_HELP]
-    if (search.trim()) {
-      const q = search.trim().toLowerCase()
-      results = results.filter(
-        (a) =>
-          a.asnId.toLowerCase().includes(q) ||
-          (a.invoiceNumber || '').toLowerCase().includes(q) ||
-          (a.plant || '').toLowerCase().includes(q)
-      )
-    }
-    return results
+    return []
   },
 
   async getFixedBin(asnId, asnYear) {
@@ -255,18 +285,7 @@ export const createMovementApi = {
       console.warn('[CreateMovement.getFixedBin] Live fetch failed:', err.message)
     }
 
-    const match = MOCK_FIXED_BINS.filter((b) => b.asnNo.includes(asnId))
-    return match.length > 0
-      ? match
-      : [
-          {
-            asnNo: `${asnId}/${asnYear || new Date().getFullYear()}`,
-            fixedBin: 'BIN-SR-01',
-            plant: 'SR01',
-            warehouseNo: 'WH1',
-            storageType: '001',
-          },
-        ]
+    return []
   },
 
   /**
@@ -426,12 +445,7 @@ export const createMovementApi = {
       httpResult = await this.postCreateMovementHttp(form)
     } catch (httpErr) {
       console.error('[CreateMovement] HTTP service error:', httpErr)
-      if (import.meta.env.PROD) {
-        throw new Error(`Tracking number generation failed: ${httpErr.message}`)
-      }
-      // Demo fallback in local development only
-      console.warn('[CreateMovement] Fallback tracking number for local dev')
-      httpResult = { trackingNumber: String(Math.floor(1000000000 + Math.random() * 9000000000)) }
+      throw new Error(`Tracking number generation failed: ${httpErr.message}`)
     }
 
     const generatedTrackNo = String(httpResult.trackingNumber || '').trim().slice(0, 10)
@@ -520,10 +534,9 @@ export const createMovementApi = {
     }
 
     // The tracking number already exists in SAP: say so instead of hiding the failed save
-    // (local dev keeps the old warning-only behaviour, like the rest of this file)
     if (saveErrors.length) {
       console.error('[CreateMovement] OData save failed:', saveErrors)
-      if (import.meta.env.PROD) throw new Error(
+      throw new Error(
         `Tracking number ${generatedTrackNo}/${year} was generated in SAP, but saving it failed (${saveErrors.join('; ')}). Please contact support before creating it again.`
       )
     }
@@ -536,37 +549,48 @@ export const createMovementApi = {
     }
   },
 
-  async updateMovement(id, form) {
-    const rawTrackNo = id.split('/')[0].trim().slice(0, 10)
-    const year = String(new Date().getFullYear())
+  /**
+   * Edit (Yet to Ship only): MERGE the changed header fields onto the EXISTING ZP_TRACKING_HEAD row.
+   * Never POSTs, so no new tracking number is created (that would give a duplicate-key error).
+   * ASNs are locked in edit mode, so ZP_TRACKING_ASN is not touched.
+   * Returns { changed: false } when nothing was changed.
+   */
+  async updateMovement(tracking, form, originalForm) {
+    const rawTrackNo = String(tracking.id || tracking.trackingNo || '').split('/')[0].trim().slice(0, 10)
+    const year = tracking.year || String(tracking.id || '').split('/')[1] || ''
+    if (!rawTrackNo) throw new Error('Tracking number is missing.')
+
+    const toPayload = (f) => ({
+      TransportMode: f.transportMode || '',
+      EwayBillNo: (f.ewayBillNo || '').trim(),
+      EwayBillDate: f.ewayBillDate ? `/Date(${new Date(f.ewayBillDate).getTime()})/` : null,
+      TransporterName: (f.transporterName || '').trim(),
+      DriverName: (f.driverName || '').trim(),
+      ContactNumber: (f.contactNumber || '').trim(),
+      VehicleRegNo: (f.vehicleRegNo || '').trim(),
+      PollutionCertFlag: !!f.pollutionCertificateApplicable,
+      SafetyEquipmentFlag: !!f.safetyEquipments,
+      SafetyGuardFlag: !!f.safetyGuardForMaterial,
+    })
+
+    const next = toPayload(form)
+    const before = originalForm ? toPayload(originalForm) : {}
+    const changes = {}
+    for (const [k, v] of Object.entries(next)) {
+      if (v !== before[k]) changes[k] = v
+    }
+    // A cleared date is left as it was (create always writes one)
+    if (changes.EwayBillDate === null) delete changes.EwayBillDate
+
+    const result = { trackingId: year ? `${rawTrackNo}/${year}` : rawTrackNo, trackNo: rawTrackNo, year }
+    if (Object.keys(changes).length === 0) return { ...result, changed: false }
 
     try {
-      const token = await fetchCsrfToken()
-      const res = await fetch(`${SRV}/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`, {
-        method: 'PUT',
-        headers: {
-          ...getHeaders(),
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': token,
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          TrackingId: rawTrackNo,
-          DriverName: form.driverName || '',
-          ContactNumber: form.contactNumber || '',
-          VehicleRegNo: form.vehicleRegNo || '',
-          TransporterName: form.transporterName || '',
-        }),
-      })
-
-      if (res.ok || res.status === 204) {
-        return { trackingId: `${rawTrackNo}/${year}`, trackNo: rawTrackNo, year }
-      }
+      await odataMerge(`/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`, changes)
     } catch (err) {
-      console.warn('[CreateMovement.updateMovement] Live PUT failed:', err.message)
-      if (import.meta.env.PROD) throw err
+      throw new Error(`Saving tracking ${rawTrackNo} failed: ${err.message}`)
     }
-    return { trackingId: `${rawTrackNo}/${year}`, trackNo: rawTrackNo, year }
+    return { ...result, changed: true }
   },
 }
 

@@ -1,4 +1,3 @@
-import { MOCK_TRACKINGS } from '../data/mockData.js'
 import { formatAsnForSap, getSapTimestamp } from './CreateMovement.js'
 
 const SRV = '/sap/opu/odata/sap/ZSB_TRACKING'
@@ -233,7 +232,7 @@ const mapHeadItem = (d) => {
   const rawId = String(d.TrackingId || '').trim()
   const year = trackingYearOf(d)
   const trackId = rawId ? (year ? `${rawId}/${year}` : rawId) : ''
-  const status = d.Status || 'In Transit'
+  const status = String(d.Status || '').trim() // shown exactly as SAP returns it (blank stays blank)
   const statusColor = resolveStatusColor(status)
 
   return {
@@ -304,6 +303,52 @@ async function fetchCsrfToken() {
   }
 }
 
+// Readable message from a SAP OData error body (same helper as Gate In / Gate Out)
+function extractSapError(responseText, method, status) {
+  try {
+    const errJson = JSON.parse(responseText)
+    const details = errJson?.error?.innererror?.errordetails
+    if (Array.isArray(details) && details.length > 0) {
+      const errDetail = details.find((d) => d.severity === 'error') || details[0]
+      if (errDetail?.message) return errDetail.message
+    }
+    if (errJson?.error?.message?.value) return errJson.error.message.value
+    if (typeof errJson?.error?.message === 'string') return errJson.error.message
+    if (errJson?.MESSAGE || errJson?.message) return errJson.MESSAGE || errJson.message
+  } catch {
+    /* not JSON */
+  }
+  return `${method} ${status}: ${String(responseText || '').slice(0, 200)}`
+}
+
+// MERGE (partial update) with If-Match *, refetch the CSRF token once on 403 (same as Gate In / Gate Out)
+async function odataMerge(path, body) {
+  const send = async (token) =>
+    fetch(`${SRV}${path}`, {
+      method: 'MERGE',
+      headers: {
+        ...getHeaders(),
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': token,
+        'If-Match': '*',
+      },
+      credentials: 'include',
+      body: JSON.stringify(body),
+    })
+
+  let res = await send(await fetchCsrfToken())
+  if (res.status === 403) res = await send(await fetchCsrfToken())
+  if (!res.ok) {
+    const t = await res.text().catch(() => '')
+    throw new Error(extractSapError(t, 'MERGE', res.status))
+  }
+  return true
+}
+
+// Field on ZP_TRACKING_ASN that holds an edited invoice number (Edit Details, In Transit).
+// Invoice is part of the ZP_PUR_ASN_HEAD key, so it cannot be changed there. Confirm the name with backend.
+export const TRACKING_ASN_INVOICE_FIELD = 'Invoice'
+
 export const goodsMovementApi = {
   async listTrackings({ search = '' } = {}) {
     try {
@@ -320,31 +365,12 @@ export const goodsMovementApi = {
         // Always sort latest created tracking numbers on top by default (date first, then SAP sequence number)
         list.sort((a, b) => compareTrackings(a, b, 'latest'))
 
-        // If live SAP returned a response (even if empty []), NEVER fall back in PROD
-        if (import.meta.env.PROD || list.length > 0) {
-          return list
-        }
+        return list
       }
     } catch (err) {
       console.warn('[GoodsMovement] Live ZP_TRACKING_HEAD call failed:', err.message)
-      if (import.meta.env.PROD) {
-        return []
-      }
     }
-
-    // Local DEV fallback only
-    let mockList = MOCK_TRACKINGS.map(t => ({ ...t, companyCode: '', supplierName: '', supplierLocation: '' }))
-    if (search.trim()) {
-      const q = search.trim().toLowerCase()
-      mockList = mockList.filter(
-        m => m.trackingNo.toLowerCase().includes(q) ||
-             m.id.toLowerCase().includes(q) ||
-             m.plant.toLowerCase().includes(q) ||
-             m.status.toLowerCase().includes(q)
-      )
-    }
-    mockList.sort((a, b) => compareTrackings(a, b, 'latest'))
-    return mockList
+    return []
   },
 
   async getTracking(id) {
@@ -398,11 +424,13 @@ export const goodsMovementApi = {
             return {
               asnId: rawAsn,
               asnYear: '2026',
+              isCancelled: a.Iscancelled || '',
               totalLineItems: meta.TotLines || meta.TotalLineItems || '',
               ibdNumber: a.IBDnumber || a.IbdNumber || ibd || '',
               plant: meta.Plant || headResult.Plant || '',
               storageLocation: meta.Storageloc || meta.Lgort || meta.StorageLocation || '',
-              invoiceNumber: meta.Invoice || meta.InvoiceNo || meta.Invoice_Num || '',
+              // Edited invoice (Edit Details) is kept on ZP_TRACKING_ASN; else the ASN's own invoice
+              invoiceNumber: String(a[TRACKING_ASN_INVOICE_FIELD] || '').trim() || meta.Invoice || meta.InvoiceNo || meta.Invoice_Num || '',
               invoiceAmount: meta.Invoiceamount || meta.InvoiceAmount || '',
               invoiceDate: fromSapDateDisplay(meta.Invoicedate || meta.InvoiceDate || headResult.EwayBillDate) || '',
             }
@@ -412,102 +440,48 @@ export const goodsMovementApi = {
       }
     } catch (err) {
       console.warn('[GoodsMovement.getTracking] Live fetch failed:', err.message)
-      if (import.meta.env.PROD) {
-        return null
-      }
     }
-
-    const match = MOCK_TRACKINGS.find(t => t.id === id || t.trackingNo === rawTrackNo || t.trackingNo === trackingNo)
-    return match ? { ...match, companyCode: '', supplierName: '', supplierLocation: '' } : {
-      id,
-      trackingNo,
-      year: '2026',
-      companyCode: '',
-      companyCodeDesc: '',
-      supplier: '',
-      supplierName: '',
-      supplierLocation: '',
-      transportMode: 'By Road',
-      transportationMode: 'By Road',
-      date: '',
-      plant: '',
-      plantName: '',
-      status: 'Yet to Ship',
-      statusColor: 'red',
-      transporter: '',
-      driverName: '',
-      contact: '',
-      vehicleNo: '',
-      vehicleRegNo: '',
-      estimatedArrival: '',
-      etaDate: '',
-      ewayBillNo: '',
-      ewayBillDate: '',
-      pollutionCertificateApplicable: 'No',
-      safetyEquipments: 'No',
-      safetyGuardForMaterial: 'No',
-      totalAsnAmount: 0,
-      timeline: [],
-      asns: [],
-    }
+    return null
   },
 
-  async updateTracking(trackingId, payload) {
-    const cleanTrackNo = trackingId.split('/')[0].trim().slice(0, 10)
-    const updateBody = {
-      type: 'U',
-      Type: 'U',
-      Invoice: payload.invoiceNumber || '',
-      Companycode: payload.companyCode || '',
-      Suppliercode: payload.supplierCode || authConfig.loginId || '',
-      Asnnumber: payload.asnNo || '',
-      Purchaseorder: payload.purchaseOrder || '',
-      Plant: payload.plant || '',
-      Invoicedate: toSapDate(payload.invoiceDate),
-      Invoiceamount: String(payload.invoiceAmount || '0.00'),
-      Invoicevalue: String(payload.invoiceValue || payload.invoiceAmount || '0.00'),
-      VehicleRegNo: payload.vehicleNumber || '',
-      TrackingId: cleanTrackNo,
-      Isactive: 'X',
-    }
+  /**
+   * Edit Details (In Transit only): saves the vehicle number on ZP_TRACKING_HEAD and the invoice
+   * number of the picked ASN on ZP_TRACKING_ASN. Only changed values are sent (MERGE, If-Match *).
+   */
+  async updateTransitDetails(tracking, asnNo, { vehicleNumber, invoiceNumber }, original = {}) {
+    const rawTrackNo = String(tracking.id || tracking.trackingNo || '').split('/')[0].trim().slice(0, 10)
+    const vehicle = String(vehicleNumber || '').trim()
+    const invoice = String(invoiceNumber || '').trim()
+    const vehicleChanged = vehicle !== String(original.vehicleNumber || '').trim()
+    const invoiceChanged = invoice !== String(original.invoiceNumber || '').trim()
 
-    try {
-      const res = await fetch(`${HTTP_SRV}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Loginid: authConfig.loginId,
-          Logintype: authConfig.loginType,
-        },
-        credentials: 'include',
-        body: JSON.stringify(updateBody),
-      })
-      if (res.ok) {
-        return { success: true, message: 'Tracking updated successfully in SAP backend' }
-      }
-      const errText = await res.text().catch(() => '')
-      throw new Error(`HTTP ${res.status}: ${errText}`)
-    } catch (err) {
-      console.warn('[GoodsMovement.updateTracking] Live POST failed:', err.message)
-      if (import.meta.env.PROD) {
-        throw err
+    if (!rawTrackNo) throw new Error('Tracking number is missing.')
+    if (!asnNo) throw new Error('Select an ASN first.')
+    if (!vehicleChanged && !invoiceChanged) return { changed: false }
+
+    if (vehicleChanged) {
+      try {
+        await odataMerge(`/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`, { VehicleRegNo: vehicle })
+      } catch (err) {
+        throw new Error(`Vehicle number could not be saved: ${err.message}`)
       }
     }
 
-    // In-memory update for local DEV only
-    const target = MOCK_TRACKINGS.find(t => t.id === trackingId || t.trackingNo === cleanTrackNo)
-    if (target) {
-      if (payload.vehicleNumber) {
-        target.vehicleRegNo = payload.vehicleNumber
-        target.vehicleNo = payload.vehicleNumber
-      }
-      if (target.asns && target.asns.length > 0) {
-        if (payload.asnNo) target.asns[0].asnId = payload.asnNo
-        if (payload.invoiceNumber) target.asns[0].invoiceNumber = payload.invoiceNumber
+    if (invoiceChanged) {
+      const cleanAsn = formatAsnForSap(asnNo)
+      try {
+        await odataMerge(
+          `/ZP_TRACKING_ASN(TrackingId='${encodeURIComponent(rawTrackNo)}',AsnNo='${encodeURIComponent(cleanAsn)}')`,
+          { [TRACKING_ASN_INVOICE_FIELD]: invoice }
+        )
+      } catch (err) {
+        throw new Error(
+          `${vehicleChanged ? 'Vehicle number was saved, but the invoice' : 'Invoice'} number could not be saved: ${err.message}`
+        )
       }
     }
-    return { success: true, message: 'Tracking details updated locally (Demo Mode)' }
+
+    return { changed: true }
   },
 
   /**
@@ -581,19 +555,8 @@ export const goodsMovementApi = {
       return { success: true, message: `Tracking ${rawTrackNo} cancelled successfully` }
     } catch (err) {
       console.warn('[GoodsMovement.cancelTracking] Live cancel failed:', err.message)
-      if (import.meta.env.PROD) {
-        throw err
-      }
+      throw err
     }
-
-    // Local dev mock update
-    const target = MOCK_TRACKINGS.find(t => t.id === trackingId || t.trackingNo === rawTrackNo)
-    if (target) {
-      target.status = 'Cancelled'
-      target.statusColor = 'red'
-      target.asns?.forEach(a => { a.isCancelled = 'X' })
-    }
-    return { success: true, message: `Tracking ${rawTrackNo} cancelled locally (Demo Mode)` }
   },
 
   /**
@@ -674,9 +637,7 @@ export const goodsMovementApi = {
         })
       })
     } catch (httpErr) {
-      if (import.meta.env.PROD) {
-        throw new Error(`Shipment service unreachable: ${httpErr.message}`)
-      }
+      throw new Error(`Shipment service unreachable: ${httpErr.message}`)
     }
 
     const text = (await res?.text().catch(() => '')) || ''
@@ -795,17 +756,6 @@ export const goodsMovementApi = {
       console.warn('[GoodsMovement.startShipment] OData update warning:', odataErr.message)
     }
 
-    // Local dev mock update
-    const target = MOCK_TRACKINGS.find(t => t.id === tracking.id || t.trackingNo === rawTrackNo)
-    if (target) {
-      target.status = 'In Transit'
-      target.statusColor = 'orange'
-      if (generatedIbd) {
-        target.ibdNumber = generatedIbd
-        target.asns?.forEach(a => { a.ibdNumber = generatedIbd })
-      }
-    }
-
     return {
       success: true,
       trackingNo: rawTrackNo,
@@ -815,72 +765,6 @@ export const goodsMovementApi = {
         ? `Inbound delivery ${generatedIbd} created successfully for Tracking ${rawTrackNo}`
         : `Shipment for Tracking ${rawTrackNo} started successfully`),
     }
-  },
-
-  /**
-   * Value help for ASN: fetch active ASNs from ZCDS_ACTIVE_ASN
-   */
-  async searchAsns({ search = '' } = {}) {
-    const endpoints = [
-      `${SRV}/ZCDS_ACTIVE_ASN?$format=json&$top=100`,
-      `${ASN_ODATA_SRV}/ZCDS_ACTIVE_ASN?$format=json&$top=100`,
-      `${ASN_ODATA_SRV}/ZP_PUR_ASN_HEAD?$format=json&$top=100`,
-    ]
-
-    for (const url of endpoints) {
-      try {
-        const res = await fetch(url, {
-          headers: {
-            Accept: 'application/json',
-            Loginid: authConfig.loginId,
-            Logintype: authConfig.loginType,
-          },
-          credentials: 'include',
-        })
-        if (res.ok) {
-          const data = await res.json()
-          const rawResults = data.d?.results || []
-          if (rawResults.length > 0) {
-            let results = rawResults.map(r => ({
-              asnId: r.Asnnumber || r.AsnNo || r.Asn_No || r.Asnnum || '',
-              trackingNo: '',
-              invoiceNumber: r.Invoice || r.InvoiceNo || r.Invoice_Num || '',
-              vehicleNumber: '',
-              plant: r.Plant || '',
-              purchaseOrder: r.Purchaseorder || r.PurchaseOrder || '',
-            }))
-            if (search.trim()) {
-              const q = search.trim().toLowerCase()
-              results = results.filter(a =>
-                (a.asnId || '').toLowerCase().includes(q) ||
-                (a.invoiceNumber || '').toLowerCase().includes(q) ||
-                (a.purchaseOrder || '').toLowerCase().includes(q)
-              )
-            }
-            if (results.length > 0) return results
-          }
-        }
-      } catch (err) {
-        console.warn(`[GoodsMovement.searchAsns] Fetch failed for ${url}:`, err.message)
-      }
-    }
-
-    if (import.meta.env.PROD) {
-      return []
-    }
-
-    const mockAsnList = [
-      { asnId: '2600000243', invoiceNumber: 'YYYYY2026', vehicleNumber: 'xfgb' },
-      { asnId: '2600000240', invoiceNumber: 'INV-2026-88', vehicleNumber: 'HR-26-BQ-7744' },
-      { asnId: '2600000238', invoiceNumber: 'INV-2026-75', vehicleNumber: 'AP-03-TC-8821' },
-      { asnId: '2600000235', invoiceNumber: 'INV-2026-70', vehicleNumber: 'RJ-32-GA-1122' },
-      { asnId: '2600000220', invoiceNumber: 'INV-2026-50', vehicleNumber: 'DL-01-AB-9988' },
-    ]
-    if (search.trim()) {
-      const q = search.trim().toLowerCase()
-      return mockAsnList.filter(a => a.asnId.toLowerCase().includes(q))
-    }
-    return mockAsnList
   },
 }
 

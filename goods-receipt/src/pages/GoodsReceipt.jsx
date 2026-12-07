@@ -95,10 +95,9 @@ function AsnLookupDialog({ initialValue = '', canClose, onLoaded, onCancel, onEr
               id="gr-asn"
               ref={inputRef}
               type="text"
-              inputMode="numeric"
               autoComplete="off"
               value={value}
-              placeholder="Number/Year"
+              placeholder="ASN Number"
               onChange={(e) => {
                 setValue(e.target.value)
                 setError('')
@@ -126,7 +125,7 @@ function AsnLookupDialog({ initialValue = '', canClose, onLoaded, onCancel, onEr
               <Search size={15} />
             </button>
           </div>
-          <p className="text-[11px] text-[#6a6d70] mt-1.5">Format: ASNNumber/Year, e.g. 2600000265/2026. Press F4 for value help.</p>
+          <p className="text-[11px] text-[#6a6d70] mt-1.5">Enter the ASN number or press F4 for value help.</p>
 
           {error && (
             <div className="mt-3 flex items-start gap-2 px-3 py-2 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-[12.5px] text-[#cc1c14]">

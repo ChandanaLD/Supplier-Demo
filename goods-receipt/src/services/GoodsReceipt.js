@@ -75,20 +75,13 @@ export const fromSapDateDisplay = (sapDate) => {
   return `${months[m]} ${pad(d)}, ${y}`
 }
 
-// Accepts "2600000265/2026", "2600000265 / 2026" or just "2600000265" (year optional)
+// The ASN is sent to SAP exactly as typed or picked in F4 (e.g. "ASN1000000115").
+// Only a trailing "/YYYY" is read as the (optional) year. No format check.
 export const parseAsnInput = (input) => {
   const raw = str(input)
   if (!raw) return { error: 'Please enter an ASN number.' }
-  const [noPart, yearPart] = raw.split('/').map((p) => str(p))
-  const asnNo = noPart.replace(/\s+/g, '')
-  const year = yearPart || ''
-  if (!/^\d{1,10}$/.test(asnNo)) {
-    return { error: 'ASN number must be numeric (max 10 digits). Format: Number/Year, e.g. 2600000265/2026' }
-  }
-  if (year && !/^\d{4}$/.test(year)) {
-    return { error: 'Year must have 4 digits. Format: Number/Year, e.g. 2600000265/2026' }
-  }
-  return { asnNo, year }
+  const m = raw.match(/^(.*?)\s*\/\s*(\d{4})$/)
+  return m ? { asnNo: str(m[1]), year: m[2] } : { asnNo: raw, year: '' }
 }
 
 const sameNo = (a, b) => str(a).replace(/^0+/, '') === str(b).replace(/^0+/, '')

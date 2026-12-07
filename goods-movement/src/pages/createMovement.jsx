@@ -186,6 +186,8 @@ export default function CreateMovement({ editData = null, onBack = null, onNavig
 
   // ── Form state ──────────────────────────────────────────────
   const [form, setForm] = useState(() => editData ? trackingToForm(editData) : INITIAL_FORM)
+  // Edit mode: values as loaded, so only the changed fields are saved
+  const originalFormRef = useRef(editData ? trackingToForm(editData) : null)
   const [errors, setErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -204,6 +206,7 @@ export default function CreateMovement({ editData = null, onBack = null, onNavig
   useEffect(() => {
     if (editData) {
       setForm(trackingToForm(editData))
+      originalFormRef.current = trackingToForm(editData)
       setErrors({})
       setSubmitError('')
     }
@@ -264,8 +267,12 @@ export default function CreateMovement({ editData = null, onBack = null, onNavig
     setSubmitting(true)
     try {
       if (isEditMode) {
-        // Edit: POST GoodsMvtHeaderSet with Txn='2' and existing TrackNo/Year
-        await createMovementApi.updateMovement(editData.id, form)
+        // Edit: MERGE only the changed fields onto the existing ZP_TRACKING_HEAD row (no new tracking)
+        const result = await createMovementApi.updateMovement(editData, form, originalFormRef.current)
+        if (!result.changed) {
+          setSubmitError('No changes to save.')
+          return
+        }
         // Show update success popup
         setSuccessIsEdit(true)
         setSuccessTrackingId(editData.id)
@@ -765,4 +772,4 @@ const handleSuccessOk = () => {
       )}
     </PageLayout>
   )
-}
+}

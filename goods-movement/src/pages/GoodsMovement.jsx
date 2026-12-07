@@ -51,6 +51,9 @@ export default function GoodsMovement() {
   })
   const [editSaving, setEditSaving] = useState(false)
   const [editSuccessMsg, setEditSuccessMsg] = useState('')
+  const [editError, setEditError] = useState('')
+  // Values filled in when the ASN was picked, so only changed values are saved
+  const [editOriginal, setEditOriginal] = useState({ vehicleNumber: '', invoiceNumber: '' })
 
   // Select ASN Value Help Modal State
   const [asnHelpOpen, setAsnHelpOpen] = useState(false)
@@ -136,79 +139,95 @@ export default function GoodsMovement() {
         if (!cancelled && data) {
           setTracking(data)
           setTimelinePage(0)
-          // Prep edit modal form
-          setEditForm({
-            asn: data.asns?.[0]?.asnId || '',
-            vehicleNumber: data.vehicleRegNo || data.vehicleNo || '',
-            invoiceNumber: data.asns?.[0]?.invoiceNumber || '',
-          })
         }
       })
       .catch((err) => console.error(err))
     return () => { cancelled = true }
   }, [selectedId])
 
-  // Open Edit Details Modal
+  // Open Edit Details popup (In Transit only): the user picks the ASN first, then vehicle/invoice fill in
   const handleOpenEditDetails = () => {
     if (!tracking) return
-    setEditForm({
-      asn: tracking.asns?.[0]?.asnId || '',
-      vehicleNumber: tracking.vehicleRegNo || tracking.vehicleNo || '',
-      invoiceNumber: tracking.asns?.[0]?.invoiceNumber || '',
-    })
+    setEditForm({ asn: '', vehicleNumber: '', invoiceNumber: '' })
+    setEditOriginal({ vehicleNumber: '', invoiceNumber: '' })
+    setEditError('')
     setEditModalOpen(true)
   }
 
-  // Open ASN Value Help dialog
+  // ASN value help: only the (not cancelled) ASNs of this tracking
   const handleOpenAsnHelp = () => {
-    goodsMovementApi.searchAsns({ search: asnHelpSearch })
-      .then((data) => {
-        setAsnHelpList(data)
-        setAsnHelpOpen(true)
-      })
-      .catch(console.error)
+    if (!tracking) return
+    const list = (tracking.asns || [])
+      .filter((a) => String(a.isCancelled || '').trim().toUpperCase() !== 'X')
+      .map((a) => ({ asnId: a.asnId, invoiceNumber: a.invoiceNumber || '' }))
+    setAsnHelpSearch('')
+    setAsnHelpList(list)
+    setAsnHelpOpen(true)
   }
 
-  // Select ASN from Value Help dialog
+  const filteredAsnHelpList = useMemo(() => {
+    const q = asnHelpSearch.trim().toLowerCase()
+    if (!q) return asnHelpList
+    return asnHelpList.filter(
+      (a) => a.asnId.toLowerCase().includes(q) || a.invoiceNumber.toLowerCase().includes(q)
+    )
+  }, [asnHelpList, asnHelpSearch])
+
+  // Select ASN: vehicle number from the tracking header, invoice number from that ASN
   const handleSelectAsn = (selected) => {
-    setEditForm((prev) => ({
-      ...prev,
-      asn: selected.asnId,
-      invoiceNumber: selected.invoiceNumber || prev.invoiceNumber,
-      vehicleNumber: selected.vehicleNumber || prev.vehicleNumber,
-    }))
+    const filled = {
+      vehicleNumber: tracking?.vehicleRegNo || tracking?.vehicleNo || '',
+      invoiceNumber: selected.invoiceNumber || '',
+    }
+    setEditForm({ asn: selected.asnId, ...filled })
+    setEditOriginal(filled)
+    setEditError('')
     setAsnHelpOpen(false)
   }
 
-  // Save Edit Details Modal
+  // Save Edit Details: MERGE the changed values (ZP_TRACKING_HEAD / ZP_TRACKING_ASN)
   const handleSaveEditDetails = async () => {
     if (!tracking) return
+    if (!editForm.asn) {
+      setEditError('Select an ASN first.')
+      return
+    }
+    if (!editForm.vehicleNumber.trim()) {
+      setEditError('Vehicle Number is required.')
+      return
+    }
     setEditSaving(true)
+    setEditError('')
     try {
-      await goodsMovementApi.updateTracking(tracking.id, {
-        asnNo: editForm.asn,
-        vehicleNumber: editForm.vehicleNumber,
-        invoiceNumber: editForm.invoiceNumber,
-        companyCode: tracking.companyCode,
-        supplierCode: tracking.supplier,
-        plant: tracking.asns?.[0]?.plant || '',
-        invoiceDate: tracking.asns?.[0]?.invoiceDate || '',
-        invoiceAmount: tracking.asns?.[0]?.invoiceAmount || 0,
-        invoiceValue: tracking.asns?.[0]?.invoiceValue || 0,
-      })
+      const result = await goodsMovementApi.updateTransitDetails(
+        tracking,
+        editForm.asn,
+        { vehicleNumber: editForm.vehicleNumber, invoiceNumber: editForm.invoiceNumber },
+        editOriginal
+      )
+      if (!result.changed) {
+        setEditError('No changes to save.')
+        return
+      }
       setEditModalOpen(false)
       setEditSuccessMsg('Tracking details updated successfully')
       setTimeout(() => setEditSuccessMsg(''), 4000)
-
-      // Reload tracking
-      const refreshed = await goodsMovementApi.getTracking(tracking.id)
-      setTracking(refreshed)
-      const list = await goodsMovementApi.listTrackings({ search: searchQuery })
-      setTrackings(list)
     } catch (err) {
       console.error('Update failed:', err)
+      setEditError(err.message || 'Failed to save the changes. Please try again.')
     } finally {
       setEditSaving(false)
+    }
+    // Reload from SAP so the screen shows what was saved
+    try {
+      const [refreshed, list] = await Promise.all([
+        goodsMovementApi.getTracking(tracking.id),
+        goodsMovementApi.listTrackings({ search: searchQuery }),
+      ])
+      if (refreshed) setTracking(refreshed)
+      setTrackings(list)
+    } catch (err) {
+      console.error('Refresh after edit failed:', err)
     }
   }
 
@@ -308,17 +327,26 @@ export default function GoodsMovement() {
   }
 
   const isYetToShip = String(tracking?.status || '').toLowerCase().includes('yet to ship')
+  // Edit Details only when SAP says 'In Transit' (no tab for a blank status)
+  const isInTransit = String(tracking?.status || '').toLowerCase() === 'in transit'
 
   if (showCreateMovement) {
     return (
       <CreateMovement
         editData={editTrackingData}
         onBack={(newTrackingId) => {
+          const editedId = editTrackingData?.id
           setShowCreateMovement(false)
           setEditTrackingData(null)
           goodsMovementApi.listTrackings({ search: searchQuery }).then(setTrackings)
           if (newTrackingId) {
             setSelectedId(newTrackingId)
+          }
+          // After an edit, reload the same tracking so the header shows the saved values
+          if (editedId && (!newTrackingId || newTrackingId === editedId)) {
+            goodsMovementApi.getTracking(editedId)
+              .then((data) => { if (data) setTracking(data) })
+              .catch((err) => console.error(err))
           }
         }}
       />
@@ -422,11 +450,13 @@ export default function GoodsMovement() {
                   </div>
                   <div className="flex items-center justify-between text-[12px]">
                     <span className="text-[#6a6d70]">Plant: {t.plant}</span>
+                    {t.status && (
                     <span
                       className={`font-semibold px-2 py-0.5 rounded-full text-[11px] ${getStatusBadgeStyle(t.status).classes}`}
                     >
                       {t.status}
                     </span>
+                    )}
                   </div>
                 </button>
               )
@@ -591,11 +621,13 @@ export default function GoodsMovement() {
                     </div>
                     <div className="flex items-center justify-between text-[12px]">
                       <span className="text-[#6a6d70]">Plant: {t.plant}</span>
+                      {t.status && (
                       <span
                         className={`font-semibold px-2 py-0.5 rounded-full text-[11px] ${getStatusBadgeStyle(t.status).classes}`}
                       >
                         {t.status}
                       </span>
+                      )}
                     </div>
                   </button>
                 )
@@ -646,11 +678,13 @@ export default function GoodsMovement() {
                       </h1>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
+                      {tracking.status && (
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-bold ${getStatusBadgeStyle(tracking.status).classes}`}
                       >
                         {tracking.status}
                       </span>
+                      )}
                       {/* Single Top-Right Icon-Only Collapse / Expand Toggle Button */}
                       <button
                         type="button"
@@ -748,14 +782,11 @@ export default function GoodsMovement() {
                     </span>
                   </button>
 
-                  {/* Tab 3: Edit Details */}
+                  {/* Tab 3: Edit Details (In Transit only) */}
+                  {isInTransit && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!tracking) return
-                      setEditTrackingData(tracking)
-                      setShowCreateMovement(true)
-                    }}
+                    onClick={handleOpenEditDetails}
                     className="flex flex-col items-center pb-2.5 border-b-2 border-transparent hover:border-[#d9d9d9] transition-all cursor-pointer flex-shrink-0"
                   >
                     <div className="w-10 h-10 rounded-full flex items-center justify-center mb-1.5 bg-[#e7f6f0] text-[#107e3e] shadow-sm hover:scale-105 transition-transform">
@@ -765,6 +796,7 @@ export default function GoodsMovement() {
                       Edit Details
                     </span>
                   </button>
+                  )}
                 </div>
 
                 {/* ═════════════════════════════════════════════════════ */}
@@ -933,7 +965,10 @@ export default function GoodsMovement() {
                       </button>
                       <button
                         type="button"
-                        onClick={handleOpenEditDetails}
+                        onClick={() => {
+                          setEditTrackingData(tracking)
+                          setShowCreateMovement(true)
+                        }}
                         className="flex items-center gap-2 px-4 h-9 text-[13px] font-semibold text-[#0a6ed1] bg-white border border-[#0a6ed1] hover:bg-[#eff6ff] rounded-lg transition-all cursor-pointer"
                       >
                         <Edit3 size={15} /> Edit
@@ -992,8 +1027,10 @@ export default function GoodsMovement() {
                     <input
                       type="text"
                       value={editForm.asn}
-                      onChange={(e) => setEditForm({ ...editForm, asn: e.target.value })}
-                      className="w-full h-9 px-3 pr-10 text-[13px] border border-[#d9d9d9] rounded focus:outline-none focus:border-[#0a6ed1]"
+                      readOnly
+                      onClick={handleOpenAsnHelp}
+                      placeholder="Select ASN"
+                      className="w-full h-9 px-3 pr-10 text-[13px] border border-[#d9d9d9] rounded bg-white cursor-pointer focus:outline-none focus:border-[#0a6ed1]"
                     />
                     <button
                       type="button"
@@ -1014,8 +1051,9 @@ export default function GoodsMovement() {
                   <input
                     type="text"
                     value={editForm.vehicleNumber}
+                    disabled={!editForm.asn}
                     onChange={(e) => setEditForm({ ...editForm, vehicleNumber: e.target.value })}
-                    className="w-full h-9 px-3 text-[13px] border border-[#d9d9d9] rounded focus:outline-none focus:border-[#0a6ed1]"
+                    className="w-full h-9 px-3 text-[13px] border border-[#d9d9d9] rounded focus:outline-none focus:border-[#0a6ed1] disabled:bg-[#f5f6f7]"
                   />
                 </div>
 
@@ -1027,11 +1065,16 @@ export default function GoodsMovement() {
                   <input
                     type="text"
                     value={editForm.invoiceNumber}
+                    disabled={!editForm.asn}
                     onChange={(e) => setEditForm({ ...editForm, invoiceNumber: e.target.value })}
-                    className="w-full h-9 px-3 text-[13px] border border-[#d9d9d9] rounded focus:outline-none focus:border-[#0a6ed1]"
+                    className="w-full h-9 px-3 text-[13px] border border-[#d9d9d9] rounded focus:outline-none focus:border-[#0a6ed1] disabled:bg-[#f5f6f7]"
                   />
                 </div>
               </div>
+
+              {editError && (
+                <div className="mt-4 text-[12px] text-[#cc1c14]">{editError}</div>
+              )}
 
               {/* Modal Actions matching Screenshot 4 */}
               <div className="mt-6 flex items-center justify-end gap-3">
@@ -1080,7 +1123,7 @@ export default function GoodsMovement() {
 
               {/* ASN List */}
               <div className="max-h-[220px] overflow-y-auto border border-[#e5e5e5] rounded divide-y divide-[#f1f5f9]">
-                {asnHelpList.map((item) => (
+                {filteredAsnHelpList.map((item) => (
                   <button
                     key={item.asnId}
                     type="button"
@@ -1090,7 +1133,7 @@ export default function GoodsMovement() {
                     {item.asnId}
                   </button>
                 ))}
-                {asnHelpList.length === 0 && (
+                {filteredAsnHelpList.length === 0 && (
                   <div className="px-3 py-6 text-center text-[12px] text-[#64748b]">
                     No ASNs found
                   </div>
@@ -1261,9 +1304,11 @@ export default function GoodsMovement() {
                       {tracking.id}
                     </span>
                   </div>
-                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getStatusBadgeStyle(tracking.status || 'Yet to Ship').classes}`}>
-                    {tracking.status || 'Yet to Ship'}
+                  {tracking.status && (
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getStatusBadgeStyle(tracking.status).classes}`}>
+                    {tracking.status}
                   </span>
+                  )}
                 </div>
 
                 {/* Shipment Details 2-Column Grid */}
