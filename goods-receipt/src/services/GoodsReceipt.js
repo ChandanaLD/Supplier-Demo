@@ -9,7 +9,7 @@
 //   Load ASN        GET  ZSB_PURCAHSE / ZP_PUR_ASN_HEAD + ZP_PUR_ASN_ITEM ?$filter=Asnnumber eq 'A'
 //                   GET  ZSB_TRACKING / ZP_TRACKING_ASN?$filter=AsnNo eq 'A'   (tracking, GRN no.)
 //                   GET  ZSB_TRACKING / ZP_TRACKING_HEAD?$filter=TrackingId eq 'N' (gate entry done?)
-//   F4              trackings with Gateentry = X and no Goodsreceived → their ASNs without GRN
+//   F4              GET  ZSB_TRACKING / ZF4_ASN_GATEIN (ASNs with Gate In = X) → hide ASNs with GRN
 //   Post GR         POST ZHTTP_GOODSRECEIPT { head, items[] } → GRN number + year
 //                   MERGE ZP_TRACKING_ASN(TrackingId,AsnNo) { Goodsreceiptnumber, Goodsreceiptyear }
 //                   MERGE ZP_TRACKING_HEAD('N') { Goodsreceived: 'X', Status: 'Goods Received' }
@@ -460,19 +460,25 @@ const api = {
     return mapAsnHead(raw, items, head, link)
   },
 
-  /** F4 list: ASNs on a tracking that passed Gate In and have no GRN yet. */
+  /**
+   * F4 list: ZSB_TRACKING / ZF4_ASN_GATEIN (backend view, only ASNs whose tracking has Gate In = X).
+   * Field names are read case-insensitively; ASNs that already have a GRN or are cancelled are hidden.
+   */
   async searchAsnsForGr() {
-    // 1. Trackings inside the plant (same conditions again in JS, in case a filter is ignored)
-    const heads = ((await odataGet(TRACKING_SRV,
-      `/ZP_TRACKING_HEAD?$select=TrackingId,Trackingyear,VehicleRegNo,SupplierName,Status,Gateentry,Goodsreceived&$filter=${encodeURIComponent("Gateentry eq 'X' and Goodsreceived ne 'X'")}`,
-    )).d?.results || []).filter((h) => isFlag(h.Gateentry) && !isFlag(h.Goodsreceived))
-    if (!heads.length) return []
-    // 2. Their ASNs without GRN
-    const f = encodeURIComponent(heads.map((h) => `TrackingId eq '${q(str(h.TrackingId))}'`).join(' or '))
-    const links = ((await odataGet(TRACKING_SRV, `/ZP_TRACKING_ASN?$filter=${f}`)).d?.results || [])
-      .filter((l) => !isFlag(l.Iscancelled) && !str(l.Goodsreceiptnumber) && str(l.AsnNo))
+    // 1. ASNs that passed Gate In, straight from the backend F4 entity
+    const links = ((await odataGet(TRACKING_SRV, '/ZF4_ASN_GATEIN')).d?.results || [])
+      .map((r) => ({
+        AsnNo: pick(r, 'AsnNo', 'Asnnumber', 'AsnNumber'),
+        TrackingId: pick(r, 'TrackingId', 'Trackingid'),
+        Trackingyear: pick(r, 'Trackingyear', 'TrackingYear'),
+        Asnyear: pick(r, 'Asnyear', 'AsnYear'),
+        Goodsreceiptnumber: pick(r, 'Goodsreceiptnumber', 'GoodsReceiptNumber'),
+        Iscancelled: pick(r, 'Iscancelled', 'IsCancelled'),
+      }))
+      .filter((l) => l.AsnNo && !isFlag(l.Iscancelled) && !l.Goodsreceiptnumber)
     if (!links.length) return []
-    // 3. ASN header for PO and invoice
+    const heads = links.map((l) => ({ TrackingId: l.TrackingId, Trackingyear: l.Trackingyear }))
+    // 2. ASN header for PO and invoice
     const af = encodeURIComponent(links.map((l) => `Asnnumber eq '${q(str(l.AsnNo))}'`).join(' or '))
     const asnHeads = (await odataGet(ASN_SRV, `/ZP_PUR_ASN_HEAD?$filter=${af}`)).d?.results || []
     return links.map((l) => {
