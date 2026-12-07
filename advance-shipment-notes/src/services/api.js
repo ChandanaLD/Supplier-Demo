@@ -38,6 +38,11 @@ const TRANS_MODE = { '01': 'By Road', '02': 'By Air', '03': 'By Ship', '04': 'By
 const num = (v) => Number(String(v ?? '').trim() || 0)
 const str = (v) => String(v ?? '').trim()
 
+// ASN numbers can be stored with or without leading zeros (ZP_TRACKING_ASN.AsnNo vs
+// ZP_PUR_ASN_HEAD.Asnnumber), so compare them with the zeros stripped.
+const stripZeros = (v) => str(v).replace(/^0+/, '')
+export const sameAsn = (a, b) => !!str(a) && stripZeros(a) === stripZeros(b)
+
 // Escapes a value for an OData key predicate: Key='value' (same helper as the Create ASN post service)
 const keyVal = (v) => encodeURIComponent(String(v ?? '').replace(/'/g, "''"))
 
@@ -561,6 +566,7 @@ export const asnApi = {
       rows = rows.filter(a =>
         (a.id || '').toLowerCase().includes(q) ||
         (a.asnNum || '').toLowerCase().includes(q) ||
+        (/^\d+$/.test(q) && stripZeros(q) && stripZeros(a.asnNum).includes(stripZeros(q))) ||
         (a.purchaseOrder || '').toLowerCase().includes(q) ||
         (a.baseDocument || '').toLowerCase().includes(q) ||
         (a.plantName || '').toLowerCase().includes(q) ||
@@ -606,7 +612,12 @@ export const asnApi = {
     if (rawAsnNum) {
       try {
         // 1. Fetch Header (prefer the row with the same invoice when several share the ASN number)
-        const headFilter = encodeURIComponent(`Asnnumber eq '${rawAsnNum}'`)
+        const altAsnNum = stripZeros(rawAsnNum)
+        const headFilter = encodeURIComponent(
+          altAsnNum && altAsnNum !== rawAsnNum
+            ? `Asnnumber eq '${rawAsnNum}' or Asnnumber eq '${altAsnNum}'`
+            : `Asnnumber eq '${rawAsnNum}'`
+        )
         const headJson = await odataGet(`/ZP_PUR_ASN_HEAD?$filter=${headFilter}&$format=json`)
         const headResults = headJson.d?.results || []
         if (headResults.length > 0) {
@@ -647,7 +658,7 @@ export const asnApi = {
         }
 
         // 2. Fetch Items
-        const itemFilter = encodeURIComponent(`Asnnumber eq '${rawAsnNum}'`)
+        const itemFilter = encodeURIComponent(`Asnnumber eq '${headerObj?.asnNum || rawAsnNum}'`)
         const itemJson = await odataGet(`/ZP_PUR_ASN_ITEM?$filter=${itemFilter}&$format=json`)
         const rawItems = itemJson.d?.results || []
         if (Array.isArray(rawItems) && rawItems.length > 0) {

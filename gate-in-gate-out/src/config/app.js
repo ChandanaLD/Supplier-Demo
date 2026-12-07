@@ -26,18 +26,20 @@ export function getAsnAppUrl(asnId) {
   const cleanAsn = String(asnId || '').split('/')[0].trim()
   const query = cleanAsn ? `?asn=${encodeURIComponent(cleanAsn)}` : ''
 
+  // Deployed: link straight to index.html. A link to the folder (/asnui/?asn=…) is
+  // redirected by BTP to /asnui/index.html and the ?asn= is lost on the way.
   if (ASN_URL) {
     const base = ASN_URL.replace(/\/+$/, '')
-    return `${base}/${query}`
+    return /\.html$/i.test(base) ? `${base}${query}` : `${base}/index.html${query}`
   }
 
   if (import.meta.env.PROD) {
     const { origin, hostname } = window.location
     if (hostname.includes('-gig-approuter.')) {
       const asnOrigin = origin.replace('-gig-approuter.', '-asn-approuter.')
-      return `${asnOrigin}/asnui/${query}`
+      return `${asnOrigin}/asnui/index.html${query}`
     }
-    return `/asnui/${query}`
+    return `/asnui/index.html${query}`
   }
 
   const { protocol, hostname } = window.location
