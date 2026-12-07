@@ -765,9 +765,14 @@ export default function PurchaseOrder() {
     ? `${agreement.companyCode}${agreement.companyCodeName ? ` (${agreement.companyCodeName})` : ''}`
     : undefined
 
-  const currentSupplier = agreement
-    ? (agreement.vendor ? `${agreement.vendor}${agreement.vendorNo && !agreement.vendor.includes(agreement.vendorNo) ? ` (${agreement.vendorNo})` : ''}` : agreement.vendorNo)
-    : activeSupplier || undefined
+  // const currentSupplier = agreement
+  //   ? (agreement.vendor ? `${agreement.vendor}${agreement.vendorNo && !agreement.vendor.includes(agreement.vendorNo) ? ` (${agreement.vendorNo})` : ''}` : agreement.vendorNo)
+  //   : activeSupplier || undefined
+ const currentSupplier = agreement
+  ? (agreement.vendor
+      ? `${agreement.vendor}${agreement.vendorNo && !agreement.vendor.includes(agreement.vendorNo) ? ` (${agreement.vendorNo})` : ''}`
+      : agreement.vendorNo)
+  : activeSupplier || undefined
 
   const currentLocation = agreement?.vendorAddress || agreement?.plantDesc || undefined
 
@@ -874,7 +879,8 @@ export default function PurchaseOrder() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[14px]">
                       <div>
                         <div className="text-[11px] uppercase tracking-wider text-[#6a6d70] font-semibold mb-1">Vendor</div>
-                        <div className="text-[#32363a] font-medium">{agreement.vendor || '—'}</div>
+                        {/* <div className="text-[#32363a] font-medium">{agreement.vendor || '—'}</div> */}
+                        <div className="text-[#32363a] font-medium">{agreement.vendorNo || '—'}</div>
                       </div>
                       <div>
                         <div className="text-[11px] uppercase tracking-wider text-[#6a6d70] font-semibold mb-1">Plant</div>

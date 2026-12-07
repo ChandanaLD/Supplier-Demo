@@ -1,5 +1,6 @@
 // Live SAP OData Base Service for ZSB_PURCAHSE (CDS Projection entities ZP_PUR_ASN_HEAD and ZP_PUR_ASN_ITEM)
 const ODATA_BASE = '/sap/opu/odata/sap/ZSB_PURCAHSE'
+const TRACKING_BASE = '/sap/opu/odata/sap/ZSB_TRACKING'
 export const authConfig = { loginId: '', loginType: '' }
 
 // In-memory cache to preserve individual unique records and details even when ASN number is blank
@@ -21,8 +22,8 @@ async function fetchCsrfToken() {
   }
 }
 
-async function odataGet(path) {
-  const res = await fetch(`${ODATA_BASE}${path}`, {
+async function odataGet(path, base = ODATA_BASE) {
+  const res = await fetch(`${base}${path}`, {
     headers: {
       Accept: 'application/json',
       Loginid: authConfig.loginId,
@@ -134,6 +135,35 @@ export function sapDateToIso(v) {
 const sapTime = (v) => {
   const s = str(v).padStart(6, '0')
   return `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4, 6)}`
+}
+
+// CreatedAt can arrive as '/Date(ms)/', ISO string, or packed 'YYYYMMDDHHMMSS[.fff]' (UTC). Returns Date or null.
+function parseSapTimestamp(v) {
+  const s = String(v ?? '').trim()
+  if (!s) return null
+  let m = /\/Date\((-?\d+)/.exec(s)
+  if (m) return new Date(Number(m[1]))
+  m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.\d+)?$/.exec(s)
+  if (m) {
+    if (m[1] === '0000') return null
+    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]))
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? s : `${s}Z`)
+    return isNaN(d.getTime()) ? null : d
+  }
+  return null
+}
+
+// Displayed in the viewer's local time (IST for Indian users)
+function splitSapTimestamp(v) {
+  const d = parseSapTimestamp(v)
+  if (!d || isNaN(d.getTime())) return { date: '', time: '' }
+  const p = (n) => String(n).padStart(2, '0')
+  return {
+    date: `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()}`,
+    time: `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`,
+  }
 }
 
 function deriveStatus(d) {
@@ -253,8 +283,8 @@ function mapHeader(d, idx = 0) {
       transporterName: str(d.TransporterName),
       transportMode: TRANS_MODE[str(d.TransportMode)] || str(d.TransportMode),
       vehicleRegNo: str(d.VehicleRegNumb),
-      creationDate: invDate,
-      creationTime: str(d.CreationTime) ? sapTime(d.CreationTime) : '',
+      creationDate: '',
+      creationTime: '',
     },
     items: [],
     taxSummary: {
@@ -358,7 +388,7 @@ export function buildPartTag(asn, item, opts = {}) {
     itemNo,
     schdLine,
     asn.plant,
-    asn.shipment?.creationDate || '',
+    asn.shipment?.creationDate || asn.date || '',
     item?.deliveryDate || '',
     item?.materialCode || '',
     item?.quantity ?? '',
@@ -388,7 +418,7 @@ export function buildPartTag(asn, item, opts = {}) {
     boxNo,
     totalBoxes,
     delDate: item?.deliveryDate || '',
-    issueDate: asn.shipment?.creationDate || '',
+    issueDate: asn.shipment?.creationDate || asn.date || '',
     expiryDate: '',
   }
 }
@@ -496,6 +526,53 @@ async function writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, 
     throw new Error(`The invoice number of this draft could not be changed: ${err.message}`)
   }
   if (confirm) await sendJson('PATCH', headKeyPath(asn, newInvoice), csrfToken, { Issaved: 'X' })
+}
+const pick = (row, keys) => {
+  for (const k of keys) if (str(row?.[k])) return str(row[k])
+  return ''
+}
+
+// Finds the tracking record for an ASN and maps it to the Shipment tab model.
+async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
+  try {
+    let trackingId = str(hintTrackingNo)
+
+    if (!trackingId && asnNum) {
+      const alt = stripZeros(asnNum)
+      const f = alt && alt !== asnNum
+        ? `AsnNo eq '${asnNum}' or AsnNo eq '${alt}'`
+        : `AsnNo eq '${asnNum}'`
+      const linkJson = await odataGet(
+        `/ZP_TRACKING_ASN?$filter=${encodeURIComponent(f)}&$format=json`, TRACKING_BASE)
+      const link = (linkJson.d?.results || [])[0]
+      trackingId = pick(link, ['TrackingId', 'TrackingNo', 'Trackingid'])
+    }
+    if (!trackingId) return null
+
+    // TrackingId is a 10-char zero-padded key ('0000000047')
+    if (/^\d+$/.test(trackingId)) trackingId = trackingId.padStart(10, '0')
+
+    const headJson = await odataGet(
+      `/ZP_TRACKING_HEAD?$filter=${encodeURIComponent(`TrackingId eq '${trackingId}'`)}&$format=json`,
+      TRACKING_BASE)
+    const t = (headJson.d?.results || [])[0]
+    if (!t) return null
+
+    const created = splitSapTimestamp(t.CreatedAt)
+    return {
+      trackingNo: str(t.TrackingId),
+      driverName: str(t.DriverName),
+      contactNumber: str(t.ContactNumber),
+      transporterName: str(t.TransporterName),
+      transportMode: TRANS_MODE[str(t.TransportMode)] || str(t.TransportMode),
+      vehicleRegNo: str(t.VehicleRegNo),
+      creationDate: created.date,
+      creationTime: created.time,
+    }
+  } catch (err) {
+    console.warn('[ASN] Could not load tracking for', asnNum, err.message)
+    return null
+  }
 }
 
 export const asnApi = {
@@ -707,6 +784,15 @@ export const asnApi = {
           plantName: headerObj.plantName,
         }
       }
+    }
+
+        // Shipment tab data comes from the tracking service (ZP_TRACKING_HEAD)
+    const shipment = await getShipmentForAsn(
+      headerObj.asnNum || rawAsnNum,
+      headerObj.shipment?.trackingNo
+    )
+    if (shipment) {
+      headerObj.shipment = { ...headerObj.shipment, ...shipment }
     }
 
     headerObj.items = itemRows
