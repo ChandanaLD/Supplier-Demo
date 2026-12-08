@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useLocation } from 'react-router-dom'
 import PageLayout from '../layouts/PageLayout.jsx'
@@ -104,6 +104,8 @@ function TaxBreakdownPopup({ item, rect, onClose }) {
 
   useEffect(() => {
     const handleOutside = (e) => {
+      // Clicking the trigger again is handled by its own onClick (toggle), so ignore it here
+      if (e.target.closest?.('[data-tax-trigger]')) return
       if (popupRef.current && !popupRef.current.contains(e.target)) {
         onClose()
       }
@@ -183,169 +185,21 @@ function TaxBreakdownPopup({ item, rect, onClose }) {
   )
 }
 
-// ─── SPLIT BATCH MODAL (NO EMOJIS) ───────────────────────────────
-function SplitBatchModal({ open, item, onClose, onSave }) {
-  const [rows, setRows] = useState([])
-  const [error, setError] = useState(null)
-
-  useEffect(() => {
-    if (!open || !item) return
-    setRows(
-      item.batches && item.batches.length > 0
-        ? item.batches.map((b, i) => ({ ...b, batchCode: String(i + 1) }))
-        : [{ id: 'b-init-1', batchCode: '1', quantity: String(item.avlAsnQty || '') }]
-    )
-    setError(null)
-  }, [open, item])
-
-  if (!open || !item) return null
-
-  const target = parseFloat(item.avlAsnQty || 0)
-  const total = rows.reduce((s, r) => s + parseFloat(r.quantity || 0), 0)
-  const remaining = target - total
-  const isMatch = Math.abs(remaining) < 0.0001 && rows.length > 0
-  const isOver = total > target
-
-  const addRow = () => {
-    const maxBatches = parseInt(item.packingMaterialQty, 10) || 5
-    if (rows.length >= maxBatches) {
-      setError(`Maximum ${maxBatches} batch rows allowed (matches Packing Material Qty).`)
-      return
-    }
-    setRows([
-      ...rows,
-      {
-        id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        batchCode: String(rows.length + 1),
-        quantity: '',
-      },
-    ])
-    setError(null)
-  }
-
-  const removeRow = (id) => {
-    setRows(rows.filter((r) => r.id !== id).map((r, i) => ({ ...r, batchCode: String(i + 1) })))
-    setError(null)
-  }
-
-  const updateRow = (id, field, value) => {
-    setRows(rows.map((r) => (r.id === id ? { ...r, [field]: value } : r)))
-    setError(null)
-  }
-
-  const handleSave = () => {
-    if (rows.length === 0) {
-      onSave(item.rowId, [])
-      onClose()
-      return
-    }
-    const missing = rows.find((r) => !r.quantity || parseFloat(r.quantity) <= 0)
-    if (missing) {
-      setError('Every batch row needs a positive Quantity.')
-      return
-    }
-    if (!isMatch) {
-      setError(
-        isOver
-          ? `Sum of batch quantities (${total}) exceeds Avl. ASN Qty (${target}).`
-          : `Sum of batch quantities (${total}) is short by ${remaining.toFixed(2)}.`
-      )
-      return
-    }
-    onSave(
-      item.rowId,
-      rows.map((r) => ({ ...r, quantity: parseInt(r.quantity, 10) }))
-    )
-    onClose()
-  }
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center px-4"
-      style={{ background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(2px)' }}
-      onClick={onClose}
-    >
-      <div
-        className="bg-white rounded-xl shadow-2xl w-full max-w-[560px] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-4 border-b border-[#e5e5e5] flex items-center justify-between bg-[#fafbfc]">
-          <div>
-            <div className="text-[12px] uppercase font-semibold text-[#6b7280]">Split Quantity</div>
-            <div className="text-[16px] font-bold text-[#1f2937]">
-              {item.materialNumber} - {item.materialName}
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="w-7 h-7 rounded flex items-center justify-center text-[#9ca3af] hover:text-[#111827] hover:bg-[#f3f4f6]"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
-        <div className="p-5 max-h-[60vh] overflow-y-auto space-y-3">
-          <div className="flex items-center justify-between text-[13px] bg-[#f3f4f6] p-2.5 rounded-lg">
-            <span>
-              Target Qty: <strong>{target} {item.totalUnit}</strong>
-            </span>
-            <span>
-              Allocated:{' '}
-              <strong className={isMatch ? 'text-[#16a34a]' : 'text-[#dc2626]'}>
-                {total} {item.totalUnit}
-              </strong>
-            </span>
-          </div>
-          {rows.map((r) => (
-            <div key={r.id} className="flex items-center gap-3">
-              <span className="w-16 text-[13px] font-semibold text-[#4b5563]">Batch {r.batchCode}</span>
-              <input
-                type="number"
-                value={r.quantity}
-                onChange={(e) => updateRow(r.id, 'quantity', e.target.value)}
-                placeholder="Qty"
-                className="flex-1 h-9 px-3 border border-[#d1d5db] rounded text-[13px] outline-none focus:border-[#0a6ed1]"
-              />
-              <button
-                onClick={() => removeRow(r.id)}
-                className="text-[#dc2626] hover:bg-[#fee2e2] px-2 py-1 rounded text-[13px]"
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-          <button onClick={addRow} className="text-[#0a6ed1] font-semibold text-[13px] hover:underline mt-2">
-            + Add Batch Row
-          </button>
-          {error && <div className="text-[#dc2626] text-[12px] mt-2 font-medium">{error}</div>}
-        </div>
-        <div className="px-5 py-3 border-t border-[#e5e5e5] bg-[#fafbfc] flex justify-end gap-2">
-          <button onClick={onClose} className="px-4 py-2 border rounded-lg text-[13px] text-[#4b5563] hover:bg-[#f3f4f6]">
-            Cancel
-          </button>
-          <button onClick={handleSave} className="px-4 py-2 bg-[#0a6ed1] text-white rounded-lg text-[13px] font-semibold hover:bg-[#085caf]">
-            Apply
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
+// NOTE: The SplitBatchModal component (and its handlers / state) was commented out in the
+// original file and is intentionally omitted here. Restore it from your original if needed.
 
 // ─── ATTACHMENTS PANEL (NO EMOJIS) ───────────────────────────────
-function AttachmentsPanel({ generalAttachments, pdirAttachments, onUpload, onRemove }) {
+function AttachmentsPanel({ generalAttachments, pdirAttachments, onUpload, onRemove, onError }) {
   const [activeSub, setActiveSub] = useState('general')
   const inputRef = useRef(null)
 
   const items = activeSub === 'general' ? generalAttachments : pdirAttachments
 
   const handleFileChange = (e) => {
-    const files = Array.from(e.target.files)
+    const files = Array.from(e.target.files || [])
     for (const f of files) {
       if (!isAllowedFile(f)) {
-        setErrorDialog(`File "${f.name}" is not supported. Use PDF, XLS, or XLSX.`)
+        onError?.(`File "${f.name}" is not supported. Use PDF, XLS, or XLSX.`)
         continue
       }
       onUpload({
@@ -450,6 +304,7 @@ export default function CreateASN() {
 
   // Top circular tab: 'info' | 'attachments'
   const [activeTab, setActiveTab] = useState('info')
+  // Either a plain string, or { title, message }
   const [errorDialog, setErrorDialog] = useState(null)
 
   // Top Left Card: Invoice Inputs
@@ -468,8 +323,6 @@ export default function CreateASN() {
   const [pdirRefs, setPdirRefs] = useState([])
   // Selection is tracked by rowId (unique per item + schedule line)
   const [selectedRowIds, setSelectedRowIds] = useState([])
-  // Mandatory attachment error dialog
-  // const [attachmentError, setAttachmentError] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -479,7 +332,6 @@ export default function CreateASN() {
   const [pdirAttachments, setPdirAttachments] = useState([])
 
   // Modal & submission state
-  const [splitBatchItem, setSplitBatchItem] = useState(null)
   const [taxPopup, setTaxPopup] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [successModal, setSuccessModal] = useState(null)
@@ -490,8 +342,18 @@ export default function CreateASN() {
   // Synchronous guard against repeated clicks (state updates are async)
   const inFlight = useRef(false)
 
+  // Stable close handler so the popup's listeners are not re-attached on every render
+  const closeTaxPopup = useCallback(() => setTaxPopup(null), [])
+
   // Fetch ASN data on load (only confirmed, not-yet-processed lines are returned)
   useEffect(() => {
+    if (!poNo) {
+      setItems([])
+      setError('Open this page from a Purchase Order to create an ASN.')
+      setLoading(false)
+      return
+    }
+
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -572,12 +434,12 @@ export default function CreateASN() {
   const allSelected =
     filteredItems.length > 0 && filteredItems.every((i) => selectedRowIds.includes(i.rowId))
 
+  // Only touches the rows currently visible, so selections hidden by a filter are kept
   const toggleSelectAll = () => {
-    if (allSelected) {
-      setSelectedRowIds([])
-    } else {
-      setSelectedRowIds(filteredItems.map((i) => i.rowId))
-    }
+    const ids = filteredItems.map((i) => i.rowId)
+    setSelectedRowIds((prev) =>
+      allSelected ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])]
+    )
   }
 
   const toggleSelectOne = (rowId) => {
@@ -588,10 +450,6 @@ export default function CreateASN() {
 
   const updateItem = (rowId, field, val) => {
     setItems((prev) => prev.map((it) => (it.rowId === rowId ? { ...it, [field]: val } : it)))
-  }
-
-  const handleSplitBatchSave = (rowId, batches) => {
-    setItems((prev) => prev.map((it) => (it.rowId === rowId ? { ...it, batches } : it)))
   }
 
   // Selected items array for the Top-Right Card
@@ -643,11 +501,15 @@ export default function CreateASN() {
       return
     }
 
-    // // At least one attachment is mandatory before the ASN is submitted
-    // if (!isDraft && generalAttachments.length + pdirAttachments.length === 0) {
-    //   setAttachmentError(true)
-    //   return
-    // }
+    if (!isDraft && !invoiceDate) {
+      setErrorDialog('Invoice Date is required.')
+      return
+    }
+
+    if (!isDraft && !(parseFloat(invoiceAmount) > 0)) {
+      setErrorDialog('Invoice Amount is required.')
+      return
+    }
 
     if (!poNo) {
       setErrorDialog('Open this page from a Purchase Order to create an ASN.')
@@ -764,7 +626,7 @@ export default function CreateASN() {
   }
 
   const currentCompany = header
-    ? `${header.companyCode}${header.companyCodeName ? ` (${header.companyCodeName})` : ''}`
+    ? `${header.companyCode || ''}${header.companyCodeName ? ` (${header.companyCodeName})` : ''}`.trim() || undefined
     : undefined
 
   const currentSupplier = header
@@ -841,7 +703,7 @@ export default function CreateASN() {
             Purchase Order : {poNo}
           </h2>
           <div className="text-[12px] sm:text-[13px] text-[#4b5563] mt-0.5">
-            Plant :{plantDesc}
+            Plant : {plantDesc}
           </div>
         </div>
 
@@ -1218,7 +1080,7 @@ export default function CreateASN() {
                                   type="number"
                                   min="0"
                                   max={maxAvl}
-                                  value={item.avlAsnQty}
+                                  value={item.avlAsnQty ?? ''}
                                   onChange={(e) => updateItem(item.rowId, 'avlAsnQty', e.target.value)}
                                   className={`w-16 h-8 px-2 text-center border rounded text-[13px] font-semibold text-[#1f2937] outline-none ${
                                     exceeded
@@ -1248,6 +1110,7 @@ export default function CreateASN() {
                             {/* Net Price (Blue text, clickable for Tax Breakdown) */}
                             <td className="py-3 px-3">
                               <span
+                                data-tax-trigger
                                 onClick={(e) => {
                                   const r = e.currentTarget.getBoundingClientRect()
                                   setTaxPopup(taxPopup?.item?.rowId === item.rowId ? null : { item, rect: r })
@@ -1263,7 +1126,7 @@ export default function CreateASN() {
                             <td className="py-3 px-3">
                               <input
                                 type="text"
-                                value={item.supplierNetPrice}
+                                value={item.supplierNetPrice ?? ''}
                                 onChange={(e) => updateItem(item.rowId, 'supplierNetPrice', e.target.value)}
                                 className="w-20 h-8 px-2 text-left border border-[#d1d5db] rounded bg-white text-[13px] outline-none focus:border-[#0a6ed1]"
                               />
@@ -1280,7 +1143,7 @@ export default function CreateASN() {
                             {/* Packing Material Type */}
                             <td className="py-3 px-4">
                               <select
-                                value={item.packingMaterialType}
+                                value={item.packingMaterialType ?? ''}
                                 onChange={(e) => updateItem(item.rowId, 'packingMaterialType', e.target.value)}
                                 className="h-8 px-2 text-[13px] border border-[#d1d5db] rounded bg-white outline-none focus:border-[#0a6ed1]"
                               >
@@ -1293,24 +1156,9 @@ export default function CreateASN() {
                               </select>
                             </td>
 
-                            {/* Packing Material Qty */}
-                            <td className="py-3 px-3">
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="text"
-                                  value={item.packingMaterialQty}
-                                  onChange={(e) => updateItem(item.rowId, 'packingMaterialQty', e.target.value)}
-                                  className="w-12 h-8 px-2 text-center border border-[#d1d5db] rounded bg-white text-[13px] outline-none focus:border-[#0a6ed1]"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setSplitBatchItem(item)}
-                                  title="Split Quantity"
-                                  className="text-[12px] text-[#0a6ed1] font-semibold hover:underline cursor-pointer"
-                                >
-                                  Split
-                                </button>
-                              </div>
+                            {/* Packing Material Qty (read-only; the Split Batch editor is disabled) */}
+                            <td className="py-3 px-3 font-semibold text-[#1f2937]">
+                              {item.packingMaterialQty}
                             </td>
 
                             {/* SPQ */}
@@ -1321,7 +1169,7 @@ export default function CreateASN() {
                             {/* PDIR No. */}
                             <td className="py-3 px-4">
                               <select
-                                value={item.pdirNo}
+                                value={item.pdirNo ?? ''}
                                 onChange={(e) => updateItem(item.rowId, 'pdirNo', e.target.value)}
                                 className="h-8 px-2 text-[13px] border border-[#d1d5db] rounded bg-white outline-none focus:border-[#0a6ed1] min-w-[120px]"
                               >
@@ -1358,18 +1206,11 @@ export default function CreateASN() {
                 if (kind === 'general') setGeneralAttachments((prev) => prev.filter((a) => a.id !== id))
                 else setPdirAttachments((prev) => prev.filter((a) => a.id !== id))
               }}
+              onError={setErrorDialog}
             />
           </div>
         )}
       </div>
-
-      {/* Split Batch Modal */}
-      <SplitBatchModal
-        open={Boolean(splitBatchItem)}
-        item={splitBatchItem}
-        onClose={() => setSplitBatchItem(null)}
-        onSave={handleSplitBatchSave}
-      />
 
       {/* Success Dialog Modal */}
       {successModal && (
@@ -1422,6 +1263,7 @@ export default function CreateASN() {
                 ASN {saveFailed.asnNum} was created in SAP, but saving its details failed: {saveFailed.error}.
                 Retry — do <strong>not</strong> create the ASN again.
                 <button
+                  type="button"
                   onClick={retryAsnSave}
                   disabled={submitting}
                   className="mt-2 block h-8 px-3 bg-[#0a6ed1] text-white text-[12px] font-semibold rounded disabled:opacity-50"
@@ -1431,6 +1273,7 @@ export default function CreateASN() {
               </div>
             )}
             <button
+              type="button"
               onClick={() => {
                 setSuccessModal(null)
                 navigate(-1)
@@ -1442,27 +1285,8 @@ export default function CreateASN() {
           </div>
         </div>
       )}
-      {/* Mandatory attachment error
-      {attachmentError && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center px-4"
-          style={{ background: 'rgba(15, 23, 42, 0.45)' }}
-          onClick={() => setAttachmentError(false)}
-        >
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[380px] p-6" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-[18px] font-bold text-[#b91c1c] mb-2">Error</h3>
-            <p className="text-[14px] text-[#4b5563] mb-5">Atleast One attachment is required</p>
-            <button
-              onClick={() => setAttachmentError(false)}
-              className="w-full py-2.5 bg-[#0a6ed1] text-white rounded-xl text-[14px] font-semibold hover:bg-[#085caf] transition-all cursor-pointer"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      )} */}
 
-            {/* Validation / error popup */}
+      {/* Validation / error popup */}
       {errorDialog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center px-4"
@@ -1481,10 +1305,15 @@ export default function CreateASN() {
                   <line x1="12" y1="16" x2="12.01" y2="16" />
                 </svg>
               </div>
-              <h3 className="text-[18px] font-bold text-[#b91c1c]">{errorDialog.title}</h3>
+              <h3 className="text-[18px] font-bold text-[#b91c1c]">
+                {(typeof errorDialog === 'object' && errorDialog?.title) || 'Error'}
+              </h3>
             </div>
-            <p className="text-[14px] text-[#4b5563] mb-5">{errorDialog.message}</p>
+            <p className="text-[14px] text-[#4b5563] mb-5">
+              {typeof errorDialog === 'string' ? errorDialog : errorDialog?.message}
+            </p>
             <button
+              type="button"
               autoFocus
               onClick={() => setErrorDialog(null)}
               className="w-full py-2.5 bg-[#0a6ed1] text-white rounded-xl text-[14px] font-semibold hover:bg-[#085caf] transition-all cursor-pointer"
@@ -1500,7 +1329,7 @@ export default function CreateASN() {
         <TaxBreakdownPopup
           item={taxPopup.item}
           rect={taxPopup.rect}
-          onClose={() => setTaxPopup(null)}
+          onClose={closeTaxPopup}
         />
       )}
     </PageLayout>

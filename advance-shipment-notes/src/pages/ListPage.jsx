@@ -810,7 +810,7 @@ onClearFilters: () => {
     const g = asn.generalData || {}
     const invoiceNum = g.supplierInvoice || asn.invoice || ''
     const baseDocText = g.baseDocument || (asn.purchaseOrder ? (String(asn.purchaseOrder).startsWith('5') ? `SA : ${asn.purchaseOrder}` : `PO : ${asn.purchaseOrder}`) : 'PO : 4500017553')
-    const invAmount = Number(g.invoiceAmount !== undefined ? g.invoiceAmount : (asn.amount)).toFixed(2)
+    const invAmount = Number(g.invoiceValue !== undefined ? g.invoiceValue : (asn.amount)).toFixed(2)
     const invDate = g.invoiceDate || asn.date || ''
 
     return (

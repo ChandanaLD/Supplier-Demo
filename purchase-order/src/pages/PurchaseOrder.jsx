@@ -880,7 +880,7 @@ export default function PurchaseOrder() {
                       <div>
                         <div className="text-[11px] uppercase tracking-wider text-[#6a6d70] font-semibold mb-1">Vendor</div>
                         {/* <div className="text-[#32363a] font-medium">{agreement.vendor || '—'}</div> */}
-                        <div className="text-[#32363a] font-medium">{agreement.vendorNo || '—'}</div>
+                        <div className="text-[#32363a] font-medium">{agreement.vendor || '—'}</div>
                       </div>
                       <div>
                         <div className="text-[11px] uppercase tracking-wider text-[#6a6d70] font-semibold mb-1">Plant</div>

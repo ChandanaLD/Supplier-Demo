@@ -49,6 +49,8 @@ export default function EditAsn() {
   const [activeTab, setActiveTab] = useState('info')
   const [invoiceNumber, setInvoiceNumber] = useState('')
   const [invoiceDate, setInvoiceDate] = useState('')
+  const [UnplannedCost, setUnplannedCost] = useState('')
+  const [UnplannedCostText, setUnplannedCostText] = useState('')
   const [qtys, setQtys] = useState({})
   const [newFiles, setNewFiles] = useState([])
 
@@ -235,17 +237,25 @@ export default function EditAsn() {
                   <label className={LABEL_CLS}>Invoice Date:</label>
                   <input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} className={INPUT_CLS} />
                 </div>
-              </div>
-              <div className="bg-white border border-[#e5e7eb] rounded-xl p-4 sm:p-5 shadow-sm space-y-3">
                 <div>
                   <label className={LABEL_CLS}>
                     Invoice Amount: <span className="text-[#cc1c14]">*</span>
                   </label>
                   <div className={READONLY_CLS}>{money(totals.amount)}</div>
                 </div>
+              </div>
+              <div className="bg-white border border-[#e5e7eb] rounded-xl p-4 sm:p-5 shadow-sm space-y-3">
+                <div>
+                  <label className={LABEL_CLS}>Un-Planned Cost:</label>
+                  <input type="text" value={UnplannedCost} onChange={(e) => setUnplannedCost(e.target.value)} className={INPUT_CLS} />
+                </div>
+                <div>
+                  <label className={LABEL_CLS}>Un-planned Cost Text:</label>
+                  <input type="text" value={UnplannedCostText} onChange={(e) => setUnplannedCostText(e.target.value)} className={INPUT_CLS} />
+                </div>
                 <div>
                   <label className={LABEL_CLS}>Invoice Value(Vendor):</label>
-                  <div className={READONLY_CLS}>{money(totals.value)}</div>
+                  <div className={READONLY_CLS}>{money(totals.amount)}</div>
                 </div>
               </div>
             </div>
