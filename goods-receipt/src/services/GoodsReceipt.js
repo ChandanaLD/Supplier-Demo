@@ -119,6 +119,17 @@ const mapAsnItem = (raw) => ({
 const asnYearOf = (raw, link) => str(link?.Asnyear || raw?.Asnyear)
 const asnIdOf = (no, year) => (year ? `${no}/${year}` : no)
 
+// Ship date saved by Goods Movement Start Shipment (Shipdate; name matched case-insensitively)
+const shipDateOf = (h) => {
+  for (const k of Object.keys(h || {})) {
+    if (['shipdate', 'shipmentdate'].includes(k.toLowerCase().replace(/[^a-z0-9]/g, ''))) {
+      const v = str(h[k])
+      if (v) return v
+    }
+  }
+  return ''
+}
+
 const mapAsnHead = (raw, items, head = {}, link = null) => {
   const year = asnYearOf(raw, link)
   const trackingNo = str(link?.TrackingId)
@@ -149,7 +160,7 @@ const mapAsnHead = (raw, items, head = {}, link = null) => {
     trackingYear,
     trackingId: trackingNo ? (trackingYear ? `${trackingNo}/${trackingYear}` : trackingNo) : '',
     onTracking: !!link,
-    shipmentDate: '', // no field yet (B8)
+    shipmentDate: fromSapDateDisplay(shipDateOf(head)), // ZP_TRACKING_HEAD ship date (Start Shipment)
     gateEntryDate: '', // no field yet (B8)
     gateEntryDone: isFlag(head.Gateentry),
     gateEntryNo: str(head.Gateentrynumber),
@@ -485,6 +496,8 @@ const api = {
         vehicle: str(h.VehicleRegNo),
       }
     })
+      // Newest ASN first (descending, numeric-aware)
+      .sort((x, y) => str(y.id).localeCompare(str(x.id), undefined, { numeric: true, sensitivity: 'base' }))
   },
 
   async postGoodsReceipt(asn, receipt, recipient) {

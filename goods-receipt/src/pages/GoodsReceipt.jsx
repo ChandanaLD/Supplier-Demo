@@ -721,7 +721,7 @@ export default function GoodsReceipt() {
                 </div>
 
                 {/* Cards (phones and tablets) */}
-                <div className="lg:hidden px-4 sm:px-6 pb-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`lg:hidden px-4 sm:px-6 pb-4 grid grid-cols-1 gap-3 ${lines.length > 1 ? 'sm:grid-cols-2' : ''}`}>
                   {lines.map((l) => {
                     const gr = toNum(l.grQtyInput)
                     const over = gr > l.asnQty + 1e-9
@@ -788,7 +788,7 @@ export default function GoodsReceipt() {
                   })}
 
                   {/* Totals (like reference) */}
-                  <div className="sm:col-span-2 rounded-lg border border-[#e4e9f1] bg-[#f8fafc] px-3.5 py-2.5 grid grid-cols-3 sm:grid-cols-6 gap-2 text-[11.5px]">
+                  <div className="col-span-full rounded-lg border border-[#e4e9f1] bg-[#f8fafc] px-3.5 py-2.5 grid grid-cols-2 min-[420px]:grid-cols-3 md:grid-cols-6 gap-x-3 gap-y-2 text-[11.5px]">
                     <Field label="Items" value={String(lines.length)} />
                     <Field label="ASN Qty." value={fmtQty(totals.asn)} />
                     <Field label="GR Qty." value={fmtQty(totals.gr)} />
@@ -891,6 +891,42 @@ function FormRow({ label, htmlFor, children }) {
 }
 
 function QtyInput({ value, unit, invalid, disabled, onChange, title = '', full = false }) {
+  const handleChange = (e) => {
+    const v = e.target.value.replace(/[^\d.]/g, '')
+    if (/^\d*\.?\d{0,3}$/.test(v)) onChange(v)
+  }
+  const handleBlur = () => {
+    if (value !== '' && !Number.isNaN(Number(value))) onChange(Number(value).toFixed(3))
+  }
+  if (full) {
+    return (
+      <div
+        className={`flex items-center w-full h-8 rounded-lg border bg-white focus-within:ring-2 transition-all ${
+          disabled ? 'bg-[#f8fafc]' : ''
+        } ${
+          invalid
+            ? 'border-[#cc1c14] focus-within:ring-[#cc1c14]/15'
+            : `border-[#cbd5e1] focus-within:border-[#0a6ed1] focus-within:ring-[#0a6ed1]/15 ${disabled ? 'border-[#e2e8f0]' : ''}`
+        }`}
+      >
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          value={value}
+          placeholder="0.000"
+          disabled={disabled}
+          title={title}
+          onChange={handleChange}
+          onBlur={handleBlur}
+          className={`flex-1 min-w-0 h-full pl-2 pr-1 text-[13px] text-right font-semibold bg-transparent rounded-lg placeholder:text-[#94a3b8] placeholder:font-normal focus:outline-none disabled:text-[#475569] ${
+            invalid ? 'text-[#cc1c14]' : 'text-[#1f2937]'
+          }`}
+        />
+        <span className="pr-2 text-[11.5px] text-[#64748b] flex-shrink-0">{unit}</span>
+      </div>
+    )
+  }
   return (
     <div className={`flex items-center gap-1.5 ${full ? 'w-full' : ''}`}>
       <input
@@ -922,6 +958,14 @@ function QtyInput({ value, unit, invalid, disabled, onChange, title = '', full =
 }
 
 function QtyValue({ value, unit, danger = false, full = false }) {
+  if (full) {
+    return (
+      <div className="flex items-center justify-end gap-1 w-full h-8 px-2 rounded-lg border border-[#e2e8f0] bg-[#f8fafc] text-[13px]">
+        <span className={`truncate ${danger ? 'text-[#cc1c14]' : 'text-[#94a3b8]'}`}>{fmtQty(value)}</span>
+        <span className="text-[11.5px] text-[#94a3b8] flex-shrink-0">{unit}</span>
+      </div>
+    )
+  }
   return (
     <div className={`flex items-center gap-1.5 ${full ? 'w-full' : ''}`}>
       <span

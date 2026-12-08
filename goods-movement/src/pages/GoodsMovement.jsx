@@ -87,6 +87,11 @@ export default function GoodsMovement() {
   const [shipmentModalOpen, setShipmentModalOpen] = useState(false)
   const [shipmentModalMsg, setShipmentModalMsg] = useState('')
   const [shipmentError, setShipmentError] = useState(null)
+  // Shipment Details popup (Date read-only today, Time, ETA) and Retry saving after a failed table write
+  const [shipForm, setShipForm] = useState({ date: '', time: '', eta: '' })
+  const [shipFormError, setShipFormError] = useState('')
+  const [shipmentPending, setShipmentPending] = useState(null)
+  const [shipmentRetrying, setShipmentRetrying] = useState(false)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
 
   // Sort, filter & collapsible header states
@@ -234,7 +239,7 @@ export default function GoodsMovement() {
       const result = await goodsMovementApi.updateTransitDetails(
         tracking,
         editForm.asn,
-        { vehicleNumber: editForm.vehicleNumber, invoiceNumber: editForm.invoiceNumber },
+        { vehicleNumber: editForm.vehicleNumber /* , invoiceNumber: editForm.invoiceNumber */ },
         editOriginal
       )
       if (!result.changed) {
@@ -298,57 +303,91 @@ export default function GoodsMovement() {
     }
   }
 
-  // Handle Start Shipment
+  // Open the Shipment Details popup: Date = today (read-only), Time = now, ETA defaults to today
+  const openShipmentDetails = () => {
+    const now = new Date()
+    const p = (n) => String(n).padStart(2, '0')
+    const today = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`
+    setShipForm({ date: today, time: `${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`, eta: today })
+    setShipFormError('')
+    setShipmentError(null)
+    setShipmentPending(null)
+    setConfirmShipmentOpen(true)
+  }
+
+  // Reload the tracking and the list from SAP after Start Shipment
+  const reloadAfterShipment = async (id) => {
+    try {
+      const [freshTracking, freshList] = await Promise.all([
+        goodsMovementApi.getTracking(id),
+        goodsMovementApi.listTrackings({ search: searchQuery }),
+      ])
+      if (freshTracking) setTracking(freshTracking)
+      if (freshList) setTrackings(freshList)
+    } catch (err) {
+      console.error('Refresh after start shipment failed:', err)
+    }
+  }
+
+  // Submit on the Shipment Details popup: IBDs (ZHTTP_SHIPMENT), then save status, IBDs, date, time, ETA
   const handleStartShipment = async () => {
     if (!tracking || shipmentLoading) return
+    if (!shipForm.date || !shipForm.time || !shipForm.eta) {
+      setShipFormError('Date, Time and ETA (Delivery Date) are required.')
+      return
+    }
+    if (shipForm.eta < shipForm.date) {
+      setShipFormError('ETA (Delivery Date) cannot be before the shipment date.')
+      return
+    }
+    setShipFormError('')
     setShipmentLoading(true)
     setShipmentError(null)
     try {
-      const result = await goodsMovementApi.startShipment(tracking)
-      if (result?.inboundDelivery) {
-        setTracking((prev) =>
-          prev
-            ? {
-                ...prev,
-                status: 'In Transit',
-                statusColor: 'orange',
-                ibdNumber: result.inboundDelivery,
-                asns: (prev.asns || []).map((a) => ({ ...a, ibdNumber: result.inboundDelivery })),
-              }
-            : prev
-        )
-      }
-      setShipmentModalMsg(
-        result?.message || `Shipment for Tracking No. ${tracking.id} has been started successfully.`
-      )
+      const result = await goodsMovementApi.startShipment(tracking, shipForm)
+      await reloadAfterShipment(tracking.id)
+      setShipmentModalMsg(result?.message || `Tracking number ${tracking.id} has been shipped successfully`)
       setConfirmShipmentOpen(false)
       setShipmentModalOpen(true)
     } catch (err) {
       setConfirmShipmentOpen(false)
-      setShipmentError(err.message || 'Failed to start shipment.')
+      if (err.shipmentStarted && err.pendingUpdate) {
+        // The shipment is started in SAP; only some details weren't saved: normal success dialog
+        // plus a small note with Retry under the header (no second ZHTTP_SHIPMENT)
+        console.warn('[GoodsMovement] Shipment started, details not saved:', err.message)
+        setShipmentPending({ ...err.pendingUpdate, error: err.message })
+        await reloadAfterShipment(tracking.id)
+        setShipmentModalMsg(err.sapMessage || `Tracking number ${tracking.id} has been shipped successfully`)
+        setShipmentModalOpen(true)
+      } else {
+        setShipmentError(err.message || 'Failed to start shipment.')
+      }
     } finally {
       setShipmentLoading(false)
     }
   }
 
-  // Handle OK click on Start Shipment Modal -> Auto-refresh live data from SAP
-  const handleShipmentModalConfirm = async () => {
-    setShipmentModalOpen(false)
-    if (!tracking) return
+  // Repeat only the table writes of a Start Shipment whose IBDs were already created
+  const handleRetryShipmentSave = async () => {
+    if (!shipmentPending || shipmentRetrying || !tracking) return
+    setShipmentRetrying(true)
     try {
-      const [freshTracking, freshList] = await Promise.all([
-        goodsMovementApi.getTracking(tracking.id),
-        goodsMovementApi.listTrackings({ search: searchQuery }),
-      ])
-      if (freshTracking) {
-        setTracking(freshTracking)
-      }
-      if (freshList) {
-        setTrackings(freshList)
-      }
+      await goodsMovementApi.retryShipmentUpdate(shipmentPending)
+      setShipmentPending(null)
+      await reloadAfterShipment(tracking.id)
+      setEditSuccessMsg('Shipment details saved')
+      setTimeout(() => setEditSuccessMsg(''), 4000)
     } catch (err) {
-      console.error('Refresh after start shipment failed:', err)
+      console.warn('[GoodsMovement] Retry saving failed:', err.message)
+      setShipmentPending((prev) => (prev ? { ...prev, error: err.message } : prev))
+    } finally {
+      setShipmentRetrying(false)
     }
+  }
+
+  // OK on the success dialog
+  const handleShipmentModalConfirm = () => {
+    setShipmentModalOpen(false)
   }
 
   // Navigate to ASN in Advance Shipment Notes App
@@ -765,6 +804,21 @@ export default function GoodsMovement() {
                   </div>
                 </div>
 
+                {/* Small note when the shipment started but some details weren't saved */}
+                {shipmentPending && shipmentPending.trackingId === tracking.id && (
+                  <div className="px-4 sm:px-6 lg:px-8 py-1.5 bg-[#fffbeb] border-b border-[#fde68a] text-[12px] text-[#92400e] flex items-center gap-2 flex-shrink-0">
+                    <span className="truncate" title={shipmentPending.error || ''}>Some shipment details weren&apos;t saved.</span>
+                    <button
+                      type="button"
+                      onClick={handleRetryShipmentSave}
+                      disabled={shipmentRetrying}
+                      className="font-semibold underline underline-offset-2 hover:text-[#78350f] cursor-pointer disabled:opacity-60 flex-shrink-0"
+                    >
+                      {shipmentRetrying ? 'Saving…' : 'Retry'}
+                    </button>
+                  </div>
+                )}
+
                 {/* ═════════════════════════════════════════════════════ */}
                 {/* 3 CIRCULAR TABS: Timeline | ASN | Edit Details (flex-shrink-0) */}
                 {/* ═════════════════════════════════════════════════════ */}
@@ -943,7 +997,7 @@ export default function GoodsMovement() {
                                 {asn.asnId}
                               </td>
                               <td className="py-3.5 px-4 text-[#334155]">{asn.totalLineItems ? asn.totalLineItems : '—'}</td>
-                              <td className="py-3.5 px-4 text-[#334155] font-semibold text-[#0f2d59]">{asn.ibdNumber || tracking.ibdNumber || '—'}</td>
+                              <td className="py-3.5 px-4 text-[#334155] font-semibold text-[#0f2d59]">{asn.ibdNumber || '—'}</td>
                               <td className="py-3.5 px-4 text-[#334155]">{asn.plant || '—'}</td>
                               <td className="py-3.5 px-4 text-[#334155]">{asn.storageLocation || '—'}</td>
                               <td className="py-3.5 px-4 text-[#334155] font-medium">{asn.invoiceNumber || '—'}</td>
@@ -985,10 +1039,7 @@ export default function GoodsMovement() {
                       <button
                         type="button"
                         disabled={shipmentLoading}
-                        onClick={() => {
-                          setShipmentError(null)
-                          setConfirmShipmentOpen(true)
-                        }}
+                        onClick={openShipmentDetails}
                         className="flex items-center gap-2 px-4 h-9 text-[13px] font-semibold text-white bg-[#107e3e] hover:bg-[#0d6632] rounded-lg shadow-sm transition-all disabled:opacity-60 cursor-pointer"
                       >
                         {shipmentLoading ? (
@@ -1096,7 +1147,7 @@ export default function GoodsMovement() {
                   />
                 </div>
 
-                {/* Invoice Number */}
+                {/* Invoice Number: hidden for now (Nidhi, 8 Dec). Kept commented out, not removed.
                 <div>
                   <label className="block text-[12px] font-semibold text-[#475569] mb-1">
                     Invoice Number
@@ -1109,6 +1160,7 @@ export default function GoodsMovement() {
                     className="w-full h-9 px-3 text-[13px] border border-[#d9d9d9] rounded focus:outline-none focus:border-[#0a6ed1] disabled:bg-[#f5f6f7]"
                   />
                 </div>
+                */}
               </div>
 
               {editError && (
@@ -1299,127 +1351,76 @@ export default function GoodsMovement() {
         )}
 
         {/* ═══════════════════════════════════════════════════════════ */}
-        {/* START SHIPMENT CONFIRMATION MODAL */}
+        {/* START SHIPMENT: SHIPMENT DETAILS POPUP (Date, Time, ETA) */}
         {/* ═══════════════════════════════════════════════════════════ */}
         {confirmShipmentOpen && tracking && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-fade-in">
-            <div className="bg-white rounded-xl shadow-2xl w-full max-w-[450px] border border-[#e5e5e5] overflow-hidden animate-scale">
+            <div className="bg-white rounded-xl shadow-2xl w-full max-w-[420px] border border-[#e5e5e5] overflow-hidden animate-scale">
               {/* Header */}
               <div className="px-5 py-3.5 bg-[#f8fafc] border-b border-[#e2e8f0] flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-lg bg-[#eff6ff] text-[#0a6ed1] flex items-center justify-center border border-[#bfdbfe]">
                     <Truck size={17} />
                   </div>
-                  <div>
-                    <h3 className="text-[14px] font-bold text-[#0f2d59] leading-tight">
-                      Confirm Start Shipment
-                    </h3>
-                    <p className="text-[11px] text-[#64748b]">
-                      Inbound Delivery (IBD) will be created in SAP
-                    </p>
-                  </div>
+                  <h3 className="text-[14px] font-bold text-[#0f2d59] leading-tight">Shipment Details</h3>
                 </div>
                 {!shipmentLoading && (
                   <button
                     type="button"
                     onClick={() => setConfirmShipmentOpen(false)}
-                    className="text-[#64748b] hover:text-[#1f2937] p-1 rounded-lg transition-colors cursor-pointer"
-                    title="Close"
+                    className="p-1 rounded-md text-[#64748b] hover:bg-[#f1f5f9] transition-all cursor-pointer"
+                    aria-label="Close"
                   >
-                    <X size={17} />
+                    <X size={16} />
                   </button>
                 )}
               </div>
 
-              {/* Body */}
-              <div className="p-4 space-y-3">
-                {/* Tracking ID & Status Banner */}
-                <div className="flex items-center justify-between px-3 py-2 bg-[#f1f5f9] rounded-lg border border-[#e2e8f0]">
-                  <div>
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
-                      Tracking Number
-                    </span>
-                    <span className="text-[14px] font-extrabold text-[#0f2d59]">
-                      {tracking.id}
-                    </span>
-                  </div>
-                  {tracking.status && (
-                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getStatusBadgeStyle(tracking.status).classes}`}>
-                    {tracking.status}
-                  </span>
-                  )}
+              {/* Fields */}
+              <div className="px-5 py-4 space-y-3.5">
+                <div>
+                  <label className="block text-[12px] font-semibold text-[#475569] mb-1">
+                    Date:<span className="text-[#cc1c14]">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={shipForm.date}
+                    readOnly
+                    disabled
+                    className="w-full h-9 px-3 text-[13px] border border-[#e2e8f0] rounded-lg bg-[#f1f5f9] text-[#475569] cursor-not-allowed"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-[#475569] mb-1">
+                    Time:<span className="text-[#cc1c14]">*</span>
+                  </label>
+                  <input
+                    type="time"
+                    step="1"
+                    value={shipForm.time}
+                    disabled={shipmentLoading}
+                    onChange={(e) => { setShipForm((f) => ({ ...f, time: e.target.value })); setShipFormError('') }}
+                    className="w-full h-9 px-3 text-[13px] border border-[#d9d9d9] rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6ed1]/30 focus:border-[#0a6ed1]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-[#475569] mb-1">
+                    ETA (Delivery Date):<span className="text-[#cc1c14]">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={shipForm.eta}
+                    min={shipForm.date}
+                    disabled={shipmentLoading}
+                    onChange={(e) => { setShipForm((f) => ({ ...f, eta: e.target.value })); setShipFormError('') }}
+                    className="w-full h-9 px-3 text-[13px] border border-[#d9d9d9] rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6ed1]/30 focus:border-[#0a6ed1]"
+                  />
                 </div>
 
-                {/* Shipment Details 2-Column Grid */}
-                <div className="bg-white rounded-lg border border-[#e2e8f0] p-3 text-[11.5px] leading-relaxed">
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-                    <div className="min-w-0">
-                      <span className="text-[#64748b] block text-[10.5px]">Transporter</span>
-                      <span className="font-semibold text-[#1e293b] truncate block" title={tracking.transporter || '—'}>
-                        {tracking.transporter || '—'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[#64748b] block text-[10.5px]">Mode of Transport</span>
-                      <span className="font-semibold text-[#1e293b] truncate block">
-                        {tracking.transportationMode || tracking.transportMode || 'By Road'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[#64748b] block text-[10.5px]">Vehicle / Docket</span>
-                      <span className="font-semibold text-[#1e293b] truncate block" title={tracking.vehicleRegNo || '—'}>
-                        {tracking.vehicleRegNo || '—'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[#64748b] block text-[10.5px]">Driver Name</span>
-                      <span className="font-semibold text-[#1e293b] truncate block" title={tracking.driverName || '—'}>
-                        {tracking.driverName || '—'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[#64748b] block text-[10.5px]">Contact Number</span>
-                      <span className="font-semibold text-[#1e293b] truncate block">
-                        {tracking.contact || '—'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[#64748b] block text-[10.5px]">Total Amount (INR)</span>
-                      <span className="font-semibold text-[#1e293b] truncate block">
-                        {tracking.totalAsnAmount ? Number(tracking.totalAsnAmount).toFixed(2) : '0.00'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[#64748b] block text-[10.5px]">E-Way Bill No</span>
-                      <span className="font-semibold text-[#1e293b] truncate block" title={tracking.ewayBillNo || '—'}>
-                        {tracking.ewayBillNo || '—'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[#64748b] block text-[10.5px]">E-Way Bill Date</span>
-                      <span className="font-semibold text-[#1e293b] truncate block">
-                        {tracking.ewayBillDate || '—'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Associated ASNs strip */}
-                  {tracking.asns && tracking.asns.length > 0 && (
-                    <div className="mt-2.5 pt-2 border-t border-[#f1f5f9] flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10.5px] text-[#64748b] font-medium">Associated ASNs:</span>
-                      {tracking.asns.map((a, i) => (
-                        <span key={i} className="px-1.5 py-0.5 rounded bg-[#eff6ff] text-[#0a6ed1] font-semibold text-[11px] border border-[#bfdbfe]/60">
-                          {a.asnId}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {shipmentError && (
+                {shipFormError && (
                   <div className="p-2.5 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-[11.5px] text-[#cc1c14] flex items-start gap-1.5">
                     <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-                    <span>{shipmentError}</span>
+                    <span>{shipFormError}</span>
                   </div>
                 )}
               </div>
@@ -1429,27 +1430,26 @@ export default function GoodsMovement() {
                 <button
                   type="button"
                   disabled={shipmentLoading}
-                  onClick={() => setConfirmShipmentOpen(false)}
-                  className="px-3.5 py-1.5 text-[12px] font-semibold text-[#475569] hover:bg-[#f1f5f9] rounded-lg transition-all cursor-pointer disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={shipmentLoading}
                   onClick={handleStartShipment}
-                  className="flex items-center gap-1.5 px-4 py-1.5 text-[12px] font-semibold text-white bg-[#107e3e] hover:bg-[#0d6632] rounded-lg shadow-sm transition-all disabled:opacity-60 cursor-pointer"
+                  className="flex items-center gap-1.5 px-4 py-1.5 text-[12px] font-semibold text-white bg-[#0a6ed1] hover:bg-[#085caf] rounded-lg shadow-sm transition-all disabled:opacity-60 cursor-pointer"
                 >
                   {shipmentLoading ? (
                     <>
-                      <RefreshCw size={13} className="animate-spin" /> Starting...
+                      <RefreshCw size={13} className="animate-spin" /> Submitting...
                     </>
                   ) : (
-                    <>
-                      <PlayCircle size={14} /> Confirm & Start Shipment
-                    </>
+                    'Submit'
                   )}
                 </button>
+                {!shipmentLoading && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmShipmentOpen(false)}
+                    className="px-3.5 py-1.5 text-[12px] font-semibold text-[#cc1c14] bg-[#fef2f2] border border-[#fecaca] hover:bg-[#fee2e2] rounded-lg transition-all cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1499,7 +1499,7 @@ export default function GoodsMovement() {
               <button
                 type="button"
                 onClick={() => setShipmentError(null)}
-                className="w-full h-10 text-[13.5px] font-semibold text-white bg-[#0a6ed1] hover:bg-[#085caf] rounded-lg shadow-sm transition-all cursor-pointer"
+                className="w-full h-10 text-[13.5px] font-semibold text-white bg-[#0a6ed1] hover:bg-[#085caf] rounded-lg shadow-sm transition-all cursor-pointer disabled:opacity-60"
               >
                 OK
               </button>

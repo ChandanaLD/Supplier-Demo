@@ -71,6 +71,19 @@ const toYmd = (sapDate) => {
   return s.replace(/-/g, '').slice(0, 8)
 }
 
+// Ship date saved by Goods Movement Start Shipment on ZP_TRACKING_HEAD.
+// Field name matched case-insensitively (Shipdate / ShipDate / Shipmentdate), same as GM.
+const SHIP_DATE_NAMES = ['shipdate', 'shipmentdate']
+const shipDateOf = (h) => {
+  for (const k of Object.keys(h || {})) {
+    if (SHIP_DATE_NAMES.includes(k.toLowerCase().replace(/[^a-z0-9]/g, ''))) {
+      const v = h[k]
+      if (v !== undefined && v !== null && str(v) !== '') return v
+    }
+  }
+  return ''
+}
+
 export const fromSapDateDisplay = (sapDate) => {
   const clean = toYmd(sapDate)
   if (clean.length !== 8) return str(sapDate)
@@ -183,6 +196,7 @@ const mapAsnItem = (raw) => ({
   currency: str(raw.Currency) || 'INR',
   hsnCode: str(raw.Hsncode || raw.CommodityCode),
   storageLoc: str(raw.Storageloc),
+  plant: str(raw.Plant),
   value: num(raw.Asnavlqty) * num(raw.Netprice),
 })
 
@@ -190,6 +204,17 @@ const mapAsnItem = (raw) => ({
 // never guessed from the current date.
 const asnYearOf = (raw, link) => str(link?.Asnyear || raw?.Asnyear)
 const asnIdOf = (no, year) => (year ? `${no}/${year}` : no)
+
+// IBD of one ASN on ZP_TRACKING_ASN (IBDnumber; name matched case-insensitively)
+const asnIbdOf = (link) => {
+  for (const k of Object.keys(link || {})) {
+    if (['ibdnumber', 'inbounddelivery'].includes(k.toLowerCase().replace(/[^a-z0-9]/g, ''))) {
+      const v = str(link[k])
+      if (v) return v
+    }
+  }
+  return ''
+}
 
 const mapAsnHead = (raw, items, head, link) => {
   const asnNum = str(raw.Asnnumber || link?.AsnNo)
@@ -203,7 +228,8 @@ const mapAsnHead = (raw, items, head, link) => {
     asnYear,
     purchaseOrder: str(raw.Purchaseorder),
     totalLineItems: items.length,
-    ibdNumber: str(head.IBDnumber),
+    // Each ASN's own IBD from ZP_TRACKING_ASN (saved by Goods Movement Start Shipment)
+    ibdNumber: asnIbdOf(link),
     docNumber: str(head.Goodsmovementnumber),
     plant: str(raw.Plant),
     invoiceNumber: str(raw.Invoice),
@@ -258,7 +284,7 @@ const mapTrackingHead = (h, asns, links) => {
     contact: str(h.ContactNumber),
     transportMode: str(h.TransportMode),
     vehicleRegNo: str(h.VehicleRegNo),
-    date: fromSapDateDisplay(h.CreatedAt),
+    date: fromSapDateDisplay(shipDateOf(h)), // shipment date from Start Shipment
     ewayBillNo: str(h.EwayBillNo),
     ewayBillDate: fromSapDateDisplay(h.EwayBillDate),
     pollutionCertApplicable: isFlag(h.PollutionCertFlag) ? 'Yes' : 'No',
@@ -445,20 +471,24 @@ const buildGateInPayload = (t, now) => {
     },
     asn: t.asns.map((a) => {
       const raw = (t._rawAsnHeads || []).find((x) => sameNo(x.Asnnumber, a.asnNum)) || {}
+      // Plant: ASN head, else tracking header (ZHTTP_GATEIN checks it per item)
+      const asnPlant = str(raw.Plant) || str(h.Plant)
       return {
         TrackingId: t.trackingNo,
         AsnNo: a.asnNum,
         Asnyear: a.asnYear,
         Asnamount: fix(a.asnAmount, 2),
+        IBDnumber: a.ibdNumber, // this ASN's own IBD (head IBDnumber stays the first one)
         Invoice: str(raw.Invoice),
         Invoicedate: toYmd(raw.Invoicedate),
         Purchaseorder: str(raw.Purchaseorder),
-        Plant: str(raw.Plant),
+        Plant: asnPlant,
         Companycode: str(raw.Companycode),
         Suppliercode: str(raw.Suppliercode),
         items: a.items.map((i) => ({
           Asnitem: i.item,
           Poitem: i.poItem,
+          Plant: i.plant || asnPlant,
           Material: i.material,
           Materialname: i.materialDesc,
           Asnqty: fix(i.quantity, 3),
@@ -504,6 +534,8 @@ const api = {
       const items = asnItems.filter((i) => sameNo(i.Asnnumber, l.AsnNo)).map(mapAsnItem)
       return mapAsnHead(raw, items, h, l)
     })
+    // Older single-ASN trackings have the IBD only on the header
+    if (asns.length === 1 && !asns[0].ibdNumber) asns[0].ibdNumber = str(h.IBDnumber)
     const mapped = mapTrackingHead(h, asns, links)
     mapped._rawHead = h
     mapped._rawAsnHeads = asnHeads
@@ -546,7 +578,16 @@ const api = {
 
   async gateIn(t) {
     // 1. Full payload to ZHTTP_GATEIN: backend creates the gate entry number + reference material document
-    const body = await httpPost(HTTP_GATEIN_SRV, buildGateInPayload(t, nowSap()), 'Gate In')
+    const payload = buildGateInPayload(t, nowSap())
+    // Stop before SAP if an item has no plant anywhere (item, ASN head or tracking header)
+    for (const a of payload.asn) {
+      const noPlant = (a.items || []).filter((i) => !str(i.Plant)).map((i) => i.Asnitem)
+      if (!a.Plant) a.Plant = str((a.items || []).find((i) => str(i.Plant))?.Plant)
+      if (!a.Plant || noPlant.length) {
+        throw new Error(`Plant is missing for ASN ${a.AsnNo}${noPlant.length ? ` item ${noPlant.join(', ')}` : ''}. The ASN was saved without a plant, so Gate In can't be posted.`)
+      }
+    }
+    const body = await httpPost(HTTP_GATEIN_SRV, payload, 'Gate In')
     const gateEntryNumber = pick(body, 'GATEENTRYNUMBER', 'Gateentrynumber')
     const docNumber = pick(body, 'GOODSMOVEMENTNUMBER', 'Goodsmovementnumber')
     const docYear = pick(body, 'GOODSMOVEMENTYEAR', 'Goodsmovementyear')

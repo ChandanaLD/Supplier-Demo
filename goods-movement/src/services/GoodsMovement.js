@@ -1,8 +1,7 @@
-import { formatAsnForSap, getSapTimestamp } from './CreateMovement.js'
+import { formatAsnForSap } from './CreateMovement.js'
 
 const SRV = '/sap/opu/odata/sap/ZSB_TRACKING'
 const ASN_ODATA_SRV = '/sap/opu/odata/sap/ZSB_PURCAHSE'
-const HTTP_SRV = '/sap/bc/http/sap/ZHTTP_TRACKING'
 const HTTP_SHIPMENT_SRV = '/sap/bc/http/sap/ZHTTP_SHIPMENT?'
 
 export const authConfig = { loginId: '', loginType: '' }
@@ -139,51 +138,50 @@ export const compareTrackings = (a, b, sortBy = 'latest') => {
 export const getStatusBadgeStyle = (status) => {
   const s = String(status || '').toLowerCase().trim()
 
-  // 1. Cancelled -> RED
-  if (s.includes('cancel')) {
-    return {
-      classes: 'bg-[#fef2f2] text-[#cc1c14] border border-[#fecaca]',
-      color: 'red',
-    }
-  }
+  // One distinct colour per status (sidebar list + header badge use this same function).
+  // Order matters: more specific texts are checked first.
+  const style = (classes, color) => ({ classes, color })
 
-  // 2. Yet to Ship / Created -> WARM AMBER / ORANGE
+  // Cancelled -> RED
+  if (s.includes('cancel')) return style('bg-[#fef2f2] text-[#cc1c14] border border-[#fecaca]', 'red')
+
+  // Yet to Ship / Created / Draft -> AMBER
   if (s.includes('yet to ship') || s.includes('created') || s.includes('draft')) {
-    return {
-      classes: 'bg-[#fffbeb] text-[#b45309] border border-[#fde68a]',
-      color: 'amber',
-    }
+    return style('bg-[#fffbeb] text-[#b45309] border border-[#fde68a]', 'amber')
   }
 
-  // 3. In Transit / Shipped -> SAP BLUE
+  // In Transit / Shipped -> BLUE
   if (s.includes('transit') || s.includes('shipped')) {
-    return {
-      classes: 'bg-[#eff6ff] text-[#0a6ed1] border border-[#bfdbfe]',
-      color: 'blue',
-    }
+    return style('bg-[#eff6ff] text-[#0a6ed1] border border-[#bfdbfe]', 'blue')
   }
 
-  // 4. Goods Received / Completed -> SAP GREEN
-  if (s.includes('received') || s.includes('completed') || s.includes('delivered')) {
-    return {
-      classes: 'bg-[#ecfdf5] text-[#107e3e] border border-[#a7f3d0]',
-      color: 'green',
-    }
+  // Gate Out / Completed -> DARK SLATE (filled)
+  if (s.includes('gate out') || s.includes('gateout') || s.includes('completed')) {
+    return style('bg-[#334155] text-white border border-[#334155]', 'slate')
   }
 
-  // 5. Gate Reporting / Gate Entry / Reached Plant -> PURPLE
-  if (s.includes('gate') || s.includes('reporting') || s.includes('entry') || s.includes('reached')) {
-    return {
-      classes: 'bg-[#faf5ff] text-[#7e22ce] border border-[#e9d5ff]',
-      color: 'purple',
-    }
+  // Partially Received -> PINK
+  if (s.includes('partial')) {
+    return style('bg-[#fdf2f8] text-[#be185d] border border-[#fbcfe8]', 'pink')
   }
 
-  // Default fallback -> Slate Gray / Neutral
-  return {
-    classes: 'bg-[#f1f5f9] text-[#475569] border border-[#cbd5e1]',
-    color: 'gray',
+  // Goods Received / Delivered -> GREEN
+  if (s.includes('received') || s.includes('delivered')) {
+    return style('bg-[#ecfdf5] text-[#107e3e] border border-[#a7f3d0]', 'green')
   }
+
+  // Reached Plant / Gate In / Gate Entry -> TEAL
+  if (s.includes('reached') || s.includes('gate in') || s.includes('entry')) {
+    return style('bg-[#f0fdfa] text-[#0f766e] border border-[#99f6e4]', 'teal')
+  }
+
+  // Gate Reported / Gate Reporting -> PURPLE
+  if (s.includes('report') || s.includes('gate')) {
+    return style('bg-[#faf5ff] text-[#7e22ce] border border-[#e9d5ff]', 'purple')
+  }
+
+  // Anything else -> light gray
+  return style('bg-[#f8fafc] text-[#64748b] border border-[#e2e8f0]', 'gray')
 }
 
 const resolveStatusColor = (statusText) => {
@@ -191,6 +189,107 @@ const resolveStatusColor = (statusText) => {
 }
 
 const isX = (v) => String(v || '').trim().toUpperCase() === 'X'
+
+// ═══════════════════════════════════════════════════════════════
+// FIELDS ADDED BY BACKEND (8 Dec meeting): ship date / ship time / ETA on ZP_TRACKING_HEAD and
+// IBDnumber on ZP_TRACKING_ASN. Names are looked up case-insensitively, both in the data we read
+// and in $metadata before we write, so "ShipDate" / "Shipdate" / "SHIPDATE" all work.
+// ═══════════════════════════════════════════════════════════════
+const norm = (k) => String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+const SHIP_DATE_NAMES = ['shipdate', 'shipmentdate']
+const SHIP_TIME_NAMES = ['shiptime', 'shipmenttime']
+const ETA_NAMES = ['eta', 'etadate', 'estimatedarrival', 'deliverydate']
+const ASN_IBD_NAMES = ['ibdnumber', 'inbounddelivery']
+
+// Value of the first property of `obj` whose normalised name is in `names`
+const pickProp = (obj, names) => {
+  if (!obj || typeof obj !== 'object') return ''
+  for (const k of Object.keys(obj)) {
+    if (names.includes(norm(k))) {
+      const v = obj[k]
+      if (v !== undefined && v !== null && String(v).trim() !== '') return v
+    }
+  }
+  return ''
+}
+
+// "PT14H41M17S" / "144117" / "14:41:17" -> "14:41:17"
+export const fromSapTimeDisplay = (v) => {
+  const s = String(v || '').trim()
+  if (!s) return ''
+  const iso = s.match(/^PT(\d+)H(\d+)M(\d+)/i)
+  if (iso) return [iso[1], iso[2], iso[3]].map((x) => x.padStart(2, '0')).join(':')
+  const digits = s.replace(/\D/g, '')
+  if (digits.length === 6) return `${digits.slice(0, 2)}:${digits.slice(2, 4)}:${digits.slice(4, 6)}`
+  return s
+}
+
+// $metadata of ZSB_TRACKING, read once: { ZP_TRACKING_HEAD: [{ name, type }], ... }
+let metadataPromise = null
+function loadTrackingMetadata() {
+  if (!metadataPromise) {
+    metadataPromise = fetch(`${SRV}/$metadata`, { headers: { Loginid: authConfig.loginId, Logintype: authConfig.loginType }, credentials: 'include' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`$metadata ${res.status}`)
+        const xml = new DOMParser().parseFromString(await res.text(), 'application/xml')
+        const out = {}
+        for (const et of Array.from(xml.getElementsByTagName('EntityType'))) {
+          const name = String(et.getAttribute('Name') || '').replace(/Type$/, '')
+          out[name] = Array.from(et.getElementsByTagName('Property')).map((p) => ({
+            name: p.getAttribute('Name'),
+            type: p.getAttribute('Type'),
+          }))
+        }
+        return out
+      })
+      .catch((err) => {
+        metadataPromise = null // try again next time
+        throw err
+      })
+  }
+  return metadataPromise
+}
+
+const findField = (props = [], names) => props.find((p) => names.includes(norm(p.name))) || null
+
+// Date "YYYY-MM-DD" / time "HH:MM[:SS]" -> the format the OData property type expects
+const toODataDate = (ymd, type) => {
+  const [y, m, d] = String(ymd).split('-').map((x) => parseInt(x, 10))
+  if (type === 'Edm.DateTime') return `/Date(${Date.UTC(y, m - 1, d)})/`
+  if (type === 'Edm.DateTimeOffset') return new Date(Date.UTC(y, m - 1, d)).toISOString()
+  return `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}` // Edm.String (DATS)
+}
+const toODataTime = (hms, type) => {
+  const [h = '0', mi = '0', se = '0'] = String(hms).split(':')
+  const p = (x) => String(parseInt(x, 10) || 0).padStart(2, '0')
+  if (type === 'Edm.Time') return `PT${p(h)}H${p(mi)}M${p(se)}S`
+  return `${p(h)}${p(mi)}${p(se)}` // Edm.String (TIMS)
+}
+
+// "ASN1, ASN2" + ["IBD1","IBD2"] -> Map(ASN -> IBD), only when the two lists match this tracking's ASNs
+const sameAsn = (a, b) => String(a || '').trim().replace(/^0+/, '').toUpperCase() === String(b || '').trim().replace(/^0+/, '').toUpperCase()
+function pairIbdsWithAsns(resp, trackingAsns) {
+  const lower = {}
+  for (const [k, v] of Object.entries(resp || {})) lower[k.toLowerCase()] = v
+  let ibds = lower.inbounddeliveries
+  if (!Array.isArray(ibds)) ibds = lower.inbounddelivery ? [lower.inbounddelivery] : []
+  ibds = ibds.map((x) => String(x || '').trim()).filter(Boolean)
+  const respAsns = String(lower.asnnumber || '').split(',').map((x) => x.trim()).filter(Boolean)
+  const ours = (trackingAsns || []).map((a) => String(a.asnId || a.AsnNo || '').trim()).filter(Boolean)
+  const map = new Map()
+  if (!ibds.length) return { ibds, map, matched: false }
+  // Pairs by position from the response; every ASN must be one of this tracking's ASNs
+  if (respAsns.length === ibds.length && respAsns.every((r) => ours.some((o) => sameAsn(o, r)))) {
+    respAsns.forEach((r, i) => map.set(ours.find((o) => sameAsn(o, r)), ibds[i]))
+    return { ibds, map, matched: true }
+  }
+  // Single ASN, single IBD: no doubt which belongs to which
+  if (ours.length === 1 && ibds.length === 1) {
+    map.set(ours[0], ibds[0])
+    return { ibds, map, matched: true }
+  }
+  return { ibds, map, matched: false }
+}
 
 // Tracking year from ZP_TRACKING_HEAD-Trackingyear; older rows without it fall back to the creation year
 const trackingYearOf = (d) => {
@@ -220,7 +319,7 @@ const buildTimelineFromHead = (head) => {
 
   return [
     { key: 'created', label: 'Created', completed: true, timestamp: fromSapDateDisplay(createdDate) },
-    { key: 'shipped', label: 'Shipped', completed: isShipped, timestamp: isShipped ? fromSapDateDisplay(head.EwayBillDate || createdDate) : null },
+    { key: 'shipped', label: 'Shipped', completed: isShipped, timestamp: isShipped ? (fromSapDateDisplay(pickProp(head, SHIP_DATE_NAMES)) || null) : null },
     { key: 'gate_reporting', label: 'Gate Reporting', completed: isGateReporting, timestamp: null },
     { key: 'gate_entry', label: 'Gate Entry (IN)', completed: isGateEntry, timestamp: null },
     { key: 'goods_received', label: 'Goods Received', completed: isGoodsReceived, timestamp: null },
@@ -257,8 +356,11 @@ const mapHeadItem = (d) => {
     contact: d.ContactNumber || '',
     vehicleNo: d.VehicleRegNo || '',
     vehicleRegNo: d.VehicleRegNo || '',
-    estimatedArrival: fromSapDateDisplay(d.EwayBillDate) || '',
-    etaDate: fromSapDateDisplay(d.EwayBillDate) || '',
+    // Saved by the Shipment Details popup (Start Shipment); blank until the shipment is started
+    estimatedArrival: fromSapDateDisplay(pickProp(d, ETA_NAMES)) || '',
+    etaDate: fromSapDateDisplay(pickProp(d, ETA_NAMES)) || '',
+    shipDate: fromSapDateDisplay(pickProp(d, SHIP_DATE_NAMES)) || '',
+    shipTime: fromSapTimeDisplay(pickProp(d, SHIP_TIME_NAMES)) || '',
     ewayBillNo: d.EwayBillNo || '',
     ewayBillDate: fromSapDateDisplay(d.EwayBillDate) || '',
     pollutionCertificateApplicable: d.PollutionCertFlag ? 'Yes' : 'No',
@@ -345,6 +447,31 @@ async function odataMerge(path, body) {
   return true
 }
 
+// Row addresses of a tracking, exactly as SAP returns them in __metadata.uri
+const normAsn = (v) => String(v || '').trim().replace(/^0+/, '').toUpperCase()
+const pathFromUri = (uri, entity) => {
+  const m = String(uri || '').match(new RegExp(`/(${entity}\\(.*\\))$`))
+  return m ? `/${m[1]}` : ''
+}
+async function rowPathsOfTracking(trackingNo) {
+  const out = { head: '', asn: new Map() }
+  const id = encodeURIComponent(String(trackingNo).replace(/'/g, "''"))
+  try {
+    const [h, a] = await Promise.all([
+      odata(`/ZP_TRACKING_HEAD?$filter=TrackingId%20eq%20'${id}'`),
+      odata(`/ZP_TRACKING_ASN?$filter=TrackingId%20eq%20'${id}'`),
+    ])
+    out.head = pathFromUri(h.d?.results?.[0]?.__metadata?.uri, 'ZP_TRACKING_HEAD')
+    for (const r of a.d?.results || []) {
+      const path = pathFromUri(r.__metadata?.uri, 'ZP_TRACKING_ASN')
+      if (path && !isX(r.Iscancelled)) out.asn.set(normAsn(r.AsnNo), path)
+    }
+  } catch (err) {
+    console.warn('[GoodsMovement] Could not read row addresses, using built keys:', err.message)
+  }
+  return out
+}
+
 // Field on ZP_TRACKING_ASN that holds an edited invoice number (Edit Details, In Transit).
 // Invoice is part of the ZP_PUR_ASN_HEAD key, so it cannot be changed there. Confirm the name with backend.
 export const TRACKING_ASN_INVOICE_FIELD = 'Invoice'
@@ -415,6 +542,35 @@ export const goodsMovementApi = {
             console.warn('[GoodsMovement.getTracking] ASN metadata lookup notice:', pErr.message)
           }
 
+          // Total line items per ASN = number of ZP_PUR_ASN_ITEM rows (same as Gate In)
+          const itemCountMap = new Map()
+          const itemSlocMap = new Map()
+          try {
+            const itemFilter = asnList
+              .map(a => `Asnnumber eq '${String(a.AsnNo || '').trim()}'`)
+              .join(' or ')
+            const itemRes = await fetch(`${ASN_ODATA_SRV}/ZP_PUR_ASN_ITEM?$filter=${encodeURIComponent(itemFilter)}&$format=json`, {
+              headers: getHeaders(),
+              credentials: 'include',
+            })
+            if (itemRes.ok) {
+              const itemData = await itemRes.json()
+              for (const it of (itemData.d?.results || [])) {
+                const key = String(it.Asnnumber || '').trim().replace(/^0+/, '')
+                if (key) itemCountMap.set(key, (itemCountMap.get(key) || 0) + 1)
+                // Storage location is on the items; list each distinct one per ASN
+                const sloc = String(it.Storageloc || it.StorageLoc || '').trim()
+                if (key && sloc) {
+                  const set = itemSlocMap.get(key) || new Set()
+                  set.add(sloc)
+                  itemSlocMap.set(key, set)
+                }
+              }
+            }
+          } catch (iErr) {
+            console.warn('[GoodsMovement.getTracking] ASN item count notice:', iErr.message)
+          }
+
           item.totalAsnAmount = asnList
             .filter(a => !isX(a.Iscancelled))
             .reduce((sum, a) => {
@@ -430,14 +586,19 @@ export const goodsMovementApi = {
               asnId: rawAsn,
               asnYear: '2026',
               isCancelled: a.Iscancelled || '',
-              totalLineItems: meta.TotLines || meta.TotalLineItems || '',
-              ibdNumber: a.IBDnumber || a.IbdNumber || ibd || '',
+              totalLineItems: itemCountMap.get(rawAsn.replace(/^0+/, '')) || '',
+              // Each ASN has its own IBD on ZP_TRACKING_ASN; the head IBD only when there is one ASN
+              ibdNumber: String(pickProp(a, ASN_IBD_NAMES) || (asnList.length === 1 ? ibd : '') || '').trim(),
               plant: meta.Plant || headResult.Plant || '',
-              storageLocation: meta.Storageloc || meta.Lgort || meta.StorageLocation || '',
+              storageLocation: [...(itemSlocMap.get(rawAsn.replace(/^0+/, '')) || [])].join(', '),
               // Edited invoice (Edit Details) is kept on ZP_TRACKING_ASN; else the ASN's own invoice
               invoiceNumber: String(a[TRACKING_ASN_INVOICE_FIELD] || '').trim() || meta.Invoice || meta.InvoiceNo || meta.Invoice_Num || '',
               invoiceAmount: meta.Invoiceamount || meta.InvoiceAmount || '',
               invoiceValue: meta.Invoicevalue || meta.InvoiceValue || '',
+              // Supplier / company exactly as stored on the ASN (ZHTTP_SHIPMENT compares them with the ASN)
+              supplierCode: String(meta.Suppliercode || '').trim(),
+              companyCode: String(meta.Companycode || '').trim(),
+              purchaseOrder: String(meta.Purchaseorder || '').trim(),
               invoiceDate: fromSapDateDisplay(meta.Invoicedate || meta.InvoiceDate || headResult.EwayBillDate) || '',
             }
           })
@@ -451,15 +612,17 @@ export const goodsMovementApi = {
   },
 
   /**
-   * Edit Details (In Transit only): saves the vehicle number on ZP_TRACKING_HEAD and the invoice
-   * number of the picked ASN on ZP_TRACKING_ASN. Only changed values are sent (MERGE, If-Match *).
+   * Edit Details (In Transit only): saves the vehicle number on ZP_TRACKING_HEAD (invoice edit hidden for now; was: the invoice
+   * number of the picked ASN on ZP_TRACKING_ASN). Only changed values are sent (MERGE, If-Match *).
    */
   async updateTransitDetails(tracking, asnNo, { vehicleNumber, invoiceNumber }, original = {}) {
     const rawTrackNo = String(tracking.id || tracking.trackingNo || '').split('/')[0].trim().slice(0, 10)
     const vehicle = String(vehicleNumber || '').trim()
-    const invoice = String(invoiceNumber || '').trim()
+    // const invoice = String(invoiceNumber || '').trim()
     const vehicleChanged = vehicle !== String(original.vehicleNumber || '').trim()
-    const invoiceChanged = invoice !== String(original.invoiceNumber || '').trim()
+    // Invoice edit hidden for now (Nidhi, 8 Dec)
+    // const invoiceChanged = invoice !== String(original.invoiceNumber || '').trim()
+    const invoiceChanged = false
 
     if (!rawTrackNo) throw new Error('Tracking number is missing.')
     if (!asnNo) throw new Error('Select an ASN first.')
@@ -473,19 +636,20 @@ export const goodsMovementApi = {
       }
     }
 
-    if (invoiceChanged) {
-      const cleanAsn = formatAsnForSap(asnNo)
-      try {
-        await odataMerge(
-          `/ZP_TRACKING_ASN(TrackingId='${encodeURIComponent(rawTrackNo)}',AsnNo='${encodeURIComponent(cleanAsn)}')`,
-          { [TRACKING_ASN_INVOICE_FIELD]: invoice }
-        )
-      } catch (err) {
-        throw new Error(
-          `${vehicleChanged ? 'Vehicle number was saved, but the invoice' : 'Invoice'} number could not be saved: ${err.message}`
-        )
-      }
-    }
+    // Invoice edit hidden for now (Nidhi, 8 Dec): not sent to SAP.
+    // if (invoiceChanged) {
+    //   const cleanAsn = formatAsnForSap(asnNo)
+    //   try {
+    //     await odataMerge(
+    //       `/ZP_TRACKING_ASN(TrackingId='${encodeURIComponent(rawTrackNo)}',AsnNo='${encodeURIComponent(cleanAsn)}')`,
+    //       { [TRACKING_ASN_INVOICE_FIELD]: invoice }
+    //     )
+    //   } catch (err) {
+    //     throw new Error(
+    //       `${vehicleChanged ? 'Vehicle number was saved, but the invoice' : 'Invoice'} number could not be saved: ${err.message}`
+    //     )
+    //   }
+    // }
 
     return { changed: true }
   },
@@ -566,46 +730,70 @@ export const goodsMovementApi = {
   },
 
   /**
-   * Start Shipment:
-   * 1. POST to /sap/bc/http/sap/ZHTTP_SHIPMENT with Type: 'S' and full goods movement payload
-   * 2. Update ZP_TRACKING_HEAD in OData with Status: 'In Transit'
+   * Start Shipment (Shipment Details popup: date, time, ETA):
+   * 1. Check that ZP_TRACKING_HEAD has the ship date / ship time / ETA fields (before anything is created)
+   * 2. POST ZHTTP_SHIPMENT type 'S' -> one inbound delivery (IBD) per ASN
+   * 3. MERGE ZP_TRACKING_HEAD: Status 'In Transit', first IBD, ship date, ship time, ETA
+   * 4. MERGE ZP_TRACKING_ASN: each ASN's own IBD
+   * If 3/4 fail after SAP created the IBDs, the error carries `pendingUpdate` so only the
+   * table writes are repeated (retryShipmentUpdate), never ZHTTP_SHIPMENT.
    */
-  async startShipment(tracking) {
+  async startShipment(tracking, { date, time, eta } = {}) {
     const rawTrackNo = String(tracking.id || tracking.trackingNo || '').split('/')[0].trim().slice(0, 10)
-    const timestamp = getSapTimestamp()
+    const trackingYear = String(tracking.year || String(tracking.id || '').split('/')[1] || '').trim()
+    if (!rawTrackNo) throw new Error('Tracking number is missing.')
+    if (!date || !time || !eta) throw new Error('Date, Time and ETA (Delivery Date) are required.')
+    if (eta < date) throw new Error('ETA (Delivery Date) cannot be before the shipment date.')
 
+    // 1. Fields on ZP_TRACKING_HEAD / ZP_TRACKING_ASN (from $metadata)
+    let meta
+    try {
+      meta = await loadTrackingMetadata()
+    } catch (err) {
+      throw new Error(`Could not read the tracking service definition ($metadata): ${err.message}. Nothing was posted.`)
+    }
+    const headProps = meta.ZP_TRACKING_HEAD || []
+    const fShipDate = findField(headProps, SHIP_DATE_NAMES)
+    const fShipTime = findField(headProps, SHIP_TIME_NAMES)
+    const fEta = findField(headProps, ETA_NAMES)
+    const missing = [!fShipDate && 'ship date', !fShipTime && 'ship time', !fEta && 'ETA'].filter(Boolean)
+    if (missing.length) {
+      throw new Error(`ZP_TRACKING_HEAD has no ${missing.join(', ')} field yet, so the shipment details can't be saved. Nothing was posted.`)
+    }
+    const fAsnIbd = findField(meta.ZP_TRACKING_ASN || [], ASN_IBD_NAMES)
+
+    // 2. ZHTTP_SHIPMENT
     const primaryAsn = tracking.asns?.[0] || {}
-    const companyCode = tracking.companyCode || primaryAsn.companyCode || '1810'
-    const supplierCode = String(tracking.supplierCode || primaryAsn.supplierCode || '').trim()
-    const supplierName = tracking.supplierName || primaryAsn.supplierName || ''
-    const supplierLocation = tracking.supplierLocation || primaryAsn.supplierLocation || ''
-
+    const isYes = (v) => v === true || String(v || '').trim().toLowerCase() === 'yes' || isX(v)
     const payload = {
       type: 'S',
       Type: 'S',
       head: {
         TrackingId: rawTrackNo,
-        CompanyCode: companyCode,
-        Supplier: supplierCode,
-        SupplierName: supplierName,
-        SupplierLocation: supplierLocation,
-        TransportMode: tracking.transportMode || 'By Road',
+        Trackingyear: trackingYear,
+        CompanyCode: primaryAsn.companyCode || tracking.companyCode || '',
+        // Sent empty, as before: when filled, ZHTTP_SHIPMENT compares the ASN's supplier (18300096) with
+        // its own padded value (0018300096) and rejects the shipment. Backend to compare without leading zeros.
+        Supplier: '',
+        SupplierName: tracking.supplierName || '',
+        SupplierLocation: tracking.supplierLocation || '',
+        TransportMode: tracking.transportMode || '',
         EwayBillNo: tracking.ewayBillNo || '',
         EwayBillDate: toSapDate(tracking.ewayBillDate),
-        TransporterName: tracking.transporterName || '',
+        TransporterName: tracking.transporter || '',
         DriverName: tracking.driverName || '',
-        ContactNumber: tracking.contactNumber || '',
+        ContactNumber: tracking.contact || '',
         VehicleRegNo: tracking.vehicleRegNo || '',
-        PollutionCertFlag: !!tracking.pollutionCertificateApplicable,
-        SafetyEquipmentFlag: !!tracking.safetyEquipments,
-        SafetyGuardFlag: !!tracking.safetyGuardForMaterial,
+        PollutionCertFlag: isYes(tracking.pollutionCertificateApplicable),
+        SafetyEquipmentFlag: isYes(tracking.safetyEquipments),
+        SafetyGuardFlag: isYes(tracking.safetyGuardForMaterial),
         Status: 'In Transit',
       },
-      asn: (tracking.asns || []).map((a) => ({
-        Invoice: a.invoiceNumber || a.invoice || '',
-        Companycode: a.companyCode || companyCode,
-        Suppliercode: a.supplierCode || supplierCode,
-        Asnnumber: a.asnId || a.AsnNo || '',
+      asn: (tracking.asns || []).filter((a) => !isX(a.isCancelled)).map((a) => ({
+        Invoice: a.invoiceNumber || '',
+        Companycode: a.companyCode || tracking.companyCode || '',
+        Suppliercode: '', // empty, as before (see Supplier above)
+        Asnnumber: a.asnId || '',
         Purchaseorder: a.purchaseOrder || '',
         Plant: a.plant || '',
         Invoicedate: toSapDate(a.invoiceDate),
@@ -615,162 +803,105 @@ export const goodsMovementApi = {
       })),
     }
 
-    console.log('[GoodsMovement.startShipment] Calling ZHTTP_SHIPMENT:', HTTP_SHIPMENT_SRV, payload)
-
+    console.log('[GoodsMovement.startShipment] Calling ZHTTP_SHIPMENT:', payload)
     let res
     try {
       res = await fetch(HTTP_SHIPMENT_SRV, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Loginid: authConfig.loginId,
-          Logintype: authConfig.loginType,
-        },
+        headers: { ...getHeaders(), 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(payload),
-      }).catch(async () => {
-        return fetch('/sap/bc/http/sap/ZHTTP_SHIPMENT', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Loginid: authConfig.loginId,
-            Logintype: authConfig.loginType,
-          },
-          credentials: 'include',
-          body: JSON.stringify(payload),
-        })
       })
     } catch (httpErr) {
       throw new Error(`Shipment service unreachable: ${httpErr.message}`)
     }
-
-    const text = (await res?.text().catch(() => '')) || ''
+    const text = await res.text().catch(() => '')
     let data = {}
-    try {
-      data = text ? JSON.parse(text) : {}
-    } catch {
-      data = { message: text }
-    }
+    try { data = text ? JSON.parse(text) : {} } catch { data = { message: text } }
     const respData = data.d || data
     console.log('[GoodsMovement.startShipment] Response from SAP:', respData)
 
-    // Check Type returned from SAP backend
-    const respType = String(
-      respData.Type ||
-      respData.type ||
-      respData.TYPE ||
-      respData.Status ||
-      respData.status ||
-      ''
-    ).trim().toUpperCase()
-
-    const isSuccess = respType === 'S' || respType === 'SUCCESS'
-
-    // If Type is NOT 'S', do NOT update status to 'In Transit'. Keep as 'Yet to Ship' and throw error.
-    if (!isSuccess) {
-      const errorMsg =
-        respData.message ||
-        respData.MESSAGE ||
-        respData.error?.message?.value ||
-        `Backend rejected start shipment (Type: ${respType || 'Error'})`
-      throw new Error(errorMsg)
+    const respType = String(respData.Type || respData.type || respData.TYPE || respData.Status || respData.status || '').trim().toUpperCase()
+    if (!res.ok || !(respType === 'S' || respType === 'SUCCESS')) {
+      throw new Error(
+        respData.message || respData.MESSAGE || respData.error?.message?.value ||
+        `Backend rejected start shipment (Type: ${respType || res.status || 'Error'})`
+      )
     }
 
-    // Extract generated Inbound Delivery (IBD) number from SAP HTTP response
-    const generatedIbd = String(
-      respData.inbounddelivery ||
-      respData.InboundDelivery ||
-      respData.INBOUNDDELIVERY ||
-      respData.inbounddeliveries?.[0] ||
-      respData.InboundDeliveries?.[0] ||
-      respData.ibdnumber ||
-      respData.IBDnumber ||
-      respData.IBDNumber ||
-      ''
-    ).trim()
+    // IBD per ASN: "asnnumber": "A1, A2" pairs by position with "inbounddeliveries": ["I1", "I2"]
+    const { ibds, map: ibdByAsn, matched } = pairIbdsWithAsns(respData, tracking.asns)
+    if (!ibds.length) throw new Error(respData.message || 'SAP did not return an inbound delivery number.')
 
-    console.log('[GoodsMovement.startShipment] Extracted IBD Number:', generatedIbd)
+    // 3 + 4. Table writes (repeatable on their own)
+    const headUpdate = {
+      Status: 'In Transit',
+      IBDnumber: ibds[0],
+      [fShipDate.name]: toODataDate(date, fShipDate.type),
+      [fShipTime.name]: toODataTime(time, fShipTime.type),
+      [fEta.name]: toODataDate(eta, fEta.type),
+    }
+    // Write to the exact row addresses SAP gives back (__metadata.uri), so a changed key
+    // (e.g. a year added to the ZP_TRACKING_ASN key) doesn't break the update
+    const paths = await rowPathsOfTracking(rawTrackNo)
+    const asnUpdates = fAsnIbd && matched
+      ? [...ibdByAsn.entries()].map(([asnNo, ibd]) => ({
+          label: `ASN ${asnNo}`,
+          path: paths.asn.get(normAsn(asnNo)) ||
+            `/ZP_TRACKING_ASN(TrackingId='${encodeURIComponent(rawTrackNo)}',AsnNo='${encodeURIComponent(formatAsnForSap(asnNo))}')`,
+          body: { [fAsnIbd.name]: ibd },
+        }))
+      : []
+    const pendingUpdate = {
+      trackingId: tracking.id,
+      head: {
+        label: 'tracking header',
+        path: paths.head || `/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`,
+        body: headUpdate,
+      },
+      asns: asnUpdates,
+    }
 
-    // 2. ONLY when Type is 'S': Persist Status and IBDnumber update to OData ZP_TRACKING_HEAD
+    const notes = []
+    if (!matched && ibds.length > 1) notes.push('The inbound deliveries could not be matched to the ASNs, so they were not saved per ASN.')
+    if (matched && !fAsnIbd) notes.push('ZP_TRACKING_ASN has no IBD field yet, so the deliveries were not saved per ASN.')
+    const message = [respData.message || `Tracking number ${rawTrackNo}${trackingYear ? `/${trackingYear}` : ''} has been shipped successfully`, ...notes].join(' ')
+
     try {
-      const token = await fetchCsrfToken()
-      const headUpdatePayload = {
-        TrackingId: rawTrackNo,
-        Status: 'In Transit',
-      }
-      if (generatedIbd) {
-        headUpdatePayload.IBDnumber = generatedIbd
-      }
-
-      await fetch(`${SRV}/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`, {
-        method: 'PATCH',
-        headers: {
-          ...getHeaders(),
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': token,
-        },
-        credentials: 'include',
-        body: JSON.stringify(headUpdatePayload),
-      }).catch(async () => {
-        return fetch(`${SRV}/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`, {
-          method: 'MERGE',
-          headers: {
-            ...getHeaders(),
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': token,
-          },
-          credentials: 'include',
-          body: JSON.stringify(headUpdatePayload),
-        })
-      }).catch(async () => {
-        return fetch(`${SRV}/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`, {
-          method: 'PUT',
-          headers: {
-            ...getHeaders(),
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': token,
-          },
-          credentials: 'include',
-          body: JSON.stringify(headUpdatePayload),
-        })
-      })
-
-      // Dual-update ZHTTP_TRACKING with Type 'U' if backend listens on HTTP service for IBD
-      if (generatedIbd) {
-        fetch(`${HTTP_SRV}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Loginid: authConfig.loginId,
-            Logintype: authConfig.loginType,
-          },
-          credentials: 'include',
-          body: JSON.stringify({
-            type: 'U',
-            Type: 'U',
-            TrackingId: rawTrackNo,
-            IBDnumber: generatedIbd,
-            InboundDelivery: generatedIbd,
-            Status: 'In Transit',
-          }),
-        }).catch((e) => console.warn('ZHTTP_TRACKING Type U update notice:', e))
-      }
-    } catch (odataErr) {
-      console.warn('[GoodsMovement.startShipment] OData update warning:', odataErr.message)
+      await this.retryShipmentUpdate(pendingUpdate)
+    } catch (err) {
+      // The shipment itself is started in SAP; only some details weren't saved
+      const e = new Error(err.message)
+      e.shipmentStarted = true
+      e.sapMessage = message
+      e.pendingUpdate = { ...pendingUpdate, message }
+      throw e
     }
 
     return {
       success: true,
       trackingNo: rawTrackNo,
       type: respType,
-      inboundDelivery: generatedIbd,
-      message: respData.message || (generatedIbd
-        ? `Inbound delivery ${generatedIbd} created successfully for Tracking ${rawTrackNo}`
-        : `Shipment for Tracking ${rawTrackNo} started successfully`),
+      inboundDelivery: ibds[0],
+      inboundDeliveries: ibds,
+      ibdByAsn: Object.fromEntries(ibdByAsn),
+      message,
     }
+  },
+
+  /** Repeats only the table writes of Start Shipment (head first, then each ASN). */
+  async retryShipmentUpdate(pending) {
+    // Each write is marked done, so a retry repeats only the ones that failed
+    for (const u of [pending.head, ...(pending.asns || [])]) {
+      if (!u || u.done) continue
+      try {
+        await odataMerge(u.path, u.body)
+        u.done = true
+      } catch (err) {
+        throw new Error(`${u.label || 'Update'} could not be saved: ${err.message} (${u.path})`)
+      }
+    }
+    return { message: pending.message }
   },
 }
 

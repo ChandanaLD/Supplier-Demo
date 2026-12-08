@@ -151,132 +151,55 @@ function sortAsnsDesc(list) {
 
 export const createMovementApi = {
   /**
-   * Search available ASNs from ZCDS_ACTIVE_ASN (backend entity carrying only active ASNs)
-   * with fallback to ZP_PUR_ASN_HEAD
+   * ASN F4: reads only ZCDS_ACTIVE_ASN (ZSB_TRACKING). Per Nidhi (8 Dec) it returns only saved,
+   * active ASNs and carries PO, plant, invoice, values, date, company, supplier and Asnyear,
+   * so ZP_PUR_ASN_HEAD is no longer called here and there is no fallback.
    */
   async searchAsns({ search = '' } = {}) {
     try {
-      // 1. Fetch active ASNs from ZCDS_ACTIVE_ASN
-      let activeAsnList = []
-      const activeUrls = [
-        `${SRV}/ZCDS_ACTIVE_ASN?$format=json&$top=100`,
-        `${ASN_ODATA_SRV}/ZCDS_ACTIVE_ASN?$format=json&$top=100`,
-      ]
-      for (const url of activeUrls) {
-        try {
-          const res = await fetch(url, {
-            headers: getHeaders(),
-            credentials: 'include',
-          })
-          if (res.ok) {
-            const data = await res.json()
-            const r = data.d?.results || []
-            if (r.length > 0) {
-              activeAsnList = r
-              break
-            }
-          }
-        } catch (err) {
-          console.warn(`[CreateMovement.searchAsns] Active ASN fetch failed for ${url}:`, err.message)
-        }
-      }
+      const res = await fetch(`${SRV}/ZCDS_ACTIVE_ASN?$format=json&$top=100`, {
+        headers: getHeaders(),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`ZCDS_ACTIVE_ASN returned ${res.status}`)
+      const data = await res.json()
+      const rows = data.d?.results || []
 
-      // 2. Fetch full ASN metadata (Supplier, Company, Invoice, PO) from ZP_PUR_ASN_HEAD
-      const purHeadMap = new Map()
-      try {
-        const purRes = await fetch(`${ASN_ODATA_SRV}/ZP_PUR_ASN_HEAD?$format=json&$top=200`, {
-          headers: getHeaders(),
-          credentials: 'include',
-        })
-        if (purRes.ok) {
-          const purData = await purRes.json()
-          for (const item of (purData.d?.results || [])) {
-            const rawNo = String(item.Asnnumber || item.Asn_No || item.Asnnum || '').trim()
-            if (rawNo) {
-              purHeadMap.set(rawNo, item)
-              purHeadMap.set(rawNo.replace(/^ASN/i, ''), item)
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('[CreateMovement.searchAsns] ZP_PUR_ASN_HEAD metadata fetch warning:', err.message)
-      }
-
-      // If active ASNs found, merge with purHeadMap so supplier and company code are always present
-      if (activeAsnList.length > 0) {
-        let results = activeAsnList.map((r) => {
-          const rawId = String(r.Asnnumber || r.AsnNo || r.Asn_No || r.Asnnum || '').trim()
-          const head = purHeadMap.get(rawId) || purHeadMap.get(rawId.replace(/^ASN/i, '')) || {}
-
-          return {
-            asnId: rawId,
-            asnYear: String(new Date().getFullYear()),
-            invoiceNumber: r.Invoice || head.Invoice || head.InvoiceNo || head.Invoice_Num || '',
-            invoiceAmount: parseFloat(r.Invoiceamount || head.Invoiceamount || head.InvoiceAmount || '0') || 0,
-            invoiceValue: parseFloat(r.Invoicevalue || r.InvoiceValue || head.Invoicevalue || head.InvoiceValue || '0') || 0,
-            invoiceDate: r.Invoicedate || head.Invoicedate || head.InvoiceDate || '',
-            companyCode: r.Companycode || r.CompanyCode || head.Companycode || head.CompanyCode || '1810',
-            supplierCode: r.Suppliercode || r.Supplier || head.Suppliercode || head.Supplier || '',
-            supplierName: r.SupplierFullName || r.SupplierName || head.SupplierFullName || head.SupplierName || '',
-            supplierLocation: r.SupplierLocation || r.supplieraddress || head.SupplierLocation || head.supplieraddress || '',
-            purchaseOrder: r.Purchaseorder || head.Purchaseorder || head.PurchaseOrder || '',
-            plant: r.Plant || head.Plant || '',
-            currency: 'INR',
-            isActive: r.Isactive || 'X',
-          }
-        })
-
-        if (search.trim()) {
-          const q = search.trim().toLowerCase()
-          results = results.filter(
-            (a) =>
-              (a.asnId || '').toLowerCase().includes(q) ||
-              (a.invoiceNumber || '').toLowerCase().includes(q) ||
-              (a.purchaseOrder || '').toLowerCase().includes(q) ||
-              (a.supplierCode || '').toLowerCase().includes(q) ||
-              (a.plant || '').toLowerCase().includes(q)
-          )
-        }
-        if (results.length > 0) return sortAsnsDesc(results)
-      }
-
-      // Fallback: If ZCDS_ACTIVE_ASN was empty, try raw ZP_PUR_ASN_HEAD
-      if (purHeadMap.size > 0) {
-        let results = Array.from(purHeadMap.values()).map((r) => ({
-          asnId: r.Asnnumber || r.AsnNo || r.Asn_No || r.Asnnum || '',
-          asnYear: String(new Date().getFullYear()),
-          invoiceNumber: r.Invoice || r.InvoiceNo || r.Invoice_Num || '',
-          invoiceAmount: parseFloat(r.Invoiceamount || r.InvoiceAmount || '0') || 0,
-          invoiceValue: parseFloat(r.Invoicevalue || r.InvoiceValue || r.Invoiceamount || '0') || 0,
-          invoiceDate: r.Invoicedate || r.InvoiceDate || '',
-          companyCode: r.Companycode || r.CompanyCode || '1810',
+      let results = rows
+        .map((r) => ({
+          asnId: String(r.Asnnumber || r.AsnNo || '').trim(),
+          asnYear: String(r.Asnyear || r.AsnYear || '').trim() || String(new Date().getFullYear()),
+          invoiceNumber: r.Invoice || '',
+          invoiceAmount: parseFloat(r.Invoiceamount || '0') || 0,
+          invoiceValue: parseFloat(r.Invoicevalue || '0') || 0,
+          invoiceDate: r.Invoicedate || '',
+          companyCode: r.Companycode || '1810',
           supplierCode: r.Suppliercode || r.Supplier || '',
-          supplierName: r.SupplierFullName || r.SupplierName || '',
-          supplierLocation: r.SupplierLocation || r.supplieraddress || '',
-          purchaseOrder: r.Purchaseorder || r.PurchaseOrder || '',
+          supplierName: r.SupplierFullName || r.Supplierfullname || r.SupplierName || '',
+          supplierLocation: r.SupplierLocation || r.Supplieraddress || r.supplieraddress || '',
+          purchaseOrder: r.Purchaseorder || '',
           plant: r.Plant || '',
           currency: 'INR',
           isActive: r.Isactive || 'X',
         }))
+        .filter((a) => a.asnId)
 
-        if (search.trim()) {
-          const q = search.trim().toLowerCase()
-          results = results.filter(
-            (a) =>
-              (a.asnId || '').toLowerCase().includes(q) ||
-              (a.invoiceNumber || '').toLowerCase().includes(q) ||
-              (a.purchaseOrder || '').toLowerCase().includes(q) ||
-              (a.supplierCode || '').toLowerCase().includes(q) ||
-              (a.plant || '').toLowerCase().includes(q)
-          )
-        }
-        if (results.length > 0) return sortAsnsDesc(results)
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        results = results.filter(
+          (a) =>
+            (a.asnId || '').toLowerCase().includes(q) ||
+            (a.invoiceNumber || '').toLowerCase().includes(q) ||
+            (a.purchaseOrder || '').toLowerCase().includes(q) ||
+            (a.supplierCode || '').toLowerCase().includes(q) ||
+            (a.plant || '').toLowerCase().includes(q)
+        )
       }
+      return sortAsnsDesc(results)
     } catch (err) {
-      console.warn('[CreateMovement.searchAsns] Active ASN fetch error:', err.message)
+      console.warn('[CreateMovement.searchAsns] ZCDS_ACTIVE_ASN fetch error:', err.message)
+      return []
     }
-
-    return []
   },
 
   async getFixedBin(asnId, asnYear) {
@@ -478,6 +401,8 @@ export const createMovementApi = {
         TrackingId: generatedTrackNo,
         Trackingyear: year, // backend meeting 3 Dec: Trackingyear on ZP_TRACKING_HEAD
         CompanyCode: companyCode,
+        // Plant of the selected ASN (ZCDS_ACTIVE_ASN); Plant added to ZP_TRACKING_HEAD 8 Dec (max 4)
+        Plant: String(primaryAsn.plant || '').trim().slice(0, 4),
         Supplier: supplierCode,
         SupplierName: supplierName,
         SupplierLocation: supplierLocation,

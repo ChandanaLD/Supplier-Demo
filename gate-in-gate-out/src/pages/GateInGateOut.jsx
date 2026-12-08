@@ -421,7 +421,7 @@ function ConfirmActionDialog({ action, tracking, loading, onConfirm, onCancel })
             <div className="grid grid-cols-2 gap-x-4 gap-y-2">
               <Field label="Truck Number" value={tracking.vehicleRegNo} />
               <Field label="Transporter" value={tracking.transporter} />
-              <Field label="IBD Number" value={tracking.ibdNumber} />
+              <Field label="IBD Number" value={[...new Set((tracking.asns || []).map((a) => a.ibdNumber).filter(Boolean))].join(', ') || tracking.ibdNumber} />
               <Field label="Total ASN Amount" value={`${fmtAmount(tracking.totalAsnAmount)} INR`} />
               {action === 'gateOut' && <Field label="Gate Entry No." value={tracking.gateEntryNo} />}
               {action === 'gateOut' && <Field label="Document Number" value={tracking.docNumber} />}
