@@ -194,6 +194,9 @@ const asnIdOf = (no, year) => (year ? `${no}/${year}` : no)
 const mapAsnHead = (raw, items, head, link) => {
   const asnNum = str(raw.Asnnumber || link?.AsnNo)
   const asnYear = asnYearOf(raw, link)
+  const rawInvVal = raw.Invoicevalue ?? raw.InvoiceValue
+  const invoiceValue = num(rawInvVal)
+  const hasInvVal = rawInvVal !== undefined && rawInvVal !== null && str(rawInvVal) !== ''
   return {
     asnId: asnIdOf(asnNum, asnYear),
     asnNum,
@@ -205,8 +208,9 @@ const mapAsnHead = (raw, items, head, link) => {
     plant: str(raw.Plant),
     invoiceNumber: str(raw.Invoice),
     invoiceAmount: num(raw.Invoiceamount),
+    invoiceValue,
     invoiceDate: fromSapDateDisplay(raw.Invoicedate),
-    asnAmount: num(link?.Asnamount),
+    asnAmount: hasInvVal ? invoiceValue : num(link?.Asnamount),
     grNumber: str(link?.Goodsreceiptnumber),
     grYear: str(link?.Goodsreceiptyear),
     shift: '', // no backend field (B11)
@@ -261,7 +265,7 @@ const mapTrackingHead = (h, asns, links) => {
     safetyEquipments: isFlag(h.SafetyEquipmentFlag) ? 'Yes' : 'No',
     safetyGuardForMaterial: isFlag(h.SafetyGuardFlag) ? 'Yes' : 'No',
     consignmentWarehouse: '', // not in ZP_TRACKING_HEAD; left unmapped until discussed (meeting)
-    totalAsnAmount: links.reduce((s, l) => s + num(l.Asnamount), 0),
+    totalAsnAmount: asns.reduce((s, a) => s + num(a.asnAmount), 0),
     ibdNumber: str(h.IBDnumber),
     gateEntryNo: str(h.Gateentrynumber),
     docNumber: str(h.Goodsmovementnumber),
