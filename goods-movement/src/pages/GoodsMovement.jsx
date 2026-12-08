@@ -359,6 +359,7 @@ export default function GoodsMovement() {
   }
 
   const isYetToShip = String(tracking?.status || '').toLowerCase().includes('yet to ship')
+  const isCancelled = String(tracking?.status || '').toLowerCase().includes('cancel')
   // Edit Details only when SAP says 'In Transit' (no tab for a blank status)
   const isInTransit = String(tracking?.status || '').toLowerCase() === 'in transit'
 
@@ -963,21 +964,24 @@ export default function GoodsMovement() {
                 {/* ═════════════════════════════════════════════════════ */}
                 {/* FIXED / PINNED BOTTOM ACTION BAR (flex-shrink-0) */}
                 {/* ═════════════════════════════════════════════════════ */}
+                {!isCancelled && (
                 <div className="flex-shrink-0 px-4 sm:px-6 lg:px-8 py-3.5 border-t border-[#e4e9f1] bg-white flex flex-wrap items-center justify-between gap-3 shadow-[0_-2px_10px_rgba(0,0,0,0.04)] z-20">
-                  {/* Left Print Button */}
-                  <button
-                    type="button"
-                    onClick={handlePrint}
-                    disabled={printLoading}
-                    className="flex items-center gap-2 px-4 h-9 text-[13px] font-semibold text-white bg-[#0a6ed1] hover:bg-[#085caf] rounded-lg shadow-sm transition-all cursor-pointer disabled:opacity-60"
-                  >
-                    <Printer size={15} />
-                    <span>Print</span>
-                  </button>
+                  {/* Left Print Button (hidden when Yet to Ship or Cancelled) */}
+                  {!isYetToShip && (
+                    <button
+                      type="button"
+                      onClick={handlePrint}
+                      disabled={printLoading}
+                      className="flex items-center gap-2 px-4 h-9 text-[13px] font-semibold text-white bg-[#0a6ed1] hover:bg-[#085caf] rounded-lg shadow-sm transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      <Printer size={15} />
+                      <span>Print</span>
+                    </button>
+                  )}
 
                   {/* Actions when Yet to Ship */}
                   {isYetToShip && (
-                    <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+                    <div className="flex items-center gap-2 sm:gap-3 flex-wrap ml-auto">
                       <button
                         type="button"
                         disabled={shipmentLoading}
@@ -1021,6 +1025,7 @@ export default function GoodsMovement() {
                     </div>
                   )}
                 </div>
+                )}
               </div>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center p-6 text-[#6a6d70]">

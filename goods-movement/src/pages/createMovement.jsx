@@ -732,7 +732,7 @@ const handleSuccessOk = () => {
                           <td className="py-3 px-4 text-[#32363a]">{row.invoiceNumber}</td>
                           <td className="py-3 px-4 text-right font-semibold text-[#32363a]">
                             {row.currency && <span className="text-[#6a6d70] font-normal mr-1">{row.currency}</span>}
-                            {Number(row.invoiceAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            {Number(row.invoiceValue ?? row.invoiceAmount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
                         </tr>
                       )

@@ -417,7 +417,12 @@ export const goodsMovementApi = {
 
           item.totalAsnAmount = asnList
             .filter(a => !isX(a.Iscancelled))
-            .reduce((sum, a) => sum + (parseFloat(a.Asnamount) || 0), 0) || item.totalAsnAmount
+            .reduce((sum, a) => {
+              const rawAsn = String(a.AsnNo || '').trim()
+              const meta = purMetaMap.get(rawAsn) || purMetaMap.get(rawAsn.replace(/^0+/, '')) || {}
+              const val = meta.Invoicevalue ?? meta.InvoiceValue
+              return sum + (parseFloat(val) || 0)
+            }, 0) || item.totalAsnAmount
           item.asns = asnList.map(a => {
             const rawAsn = String(a.AsnNo || '').trim()
             const meta = purMetaMap.get(rawAsn) || purMetaMap.get(rawAsn.replace(/^0+/, '')) || {}
@@ -432,6 +437,7 @@ export const goodsMovementApi = {
               // Edited invoice (Edit Details) is kept on ZP_TRACKING_ASN; else the ASN's own invoice
               invoiceNumber: String(a[TRACKING_ASN_INVOICE_FIELD] || '').trim() || meta.Invoice || meta.InvoiceNo || meta.Invoice_Num || '',
               invoiceAmount: meta.Invoiceamount || meta.InvoiceAmount || '',
+              invoiceValue: meta.Invoicevalue || meta.InvoiceValue || '',
               invoiceDate: fromSapDateDisplay(meta.Invoicedate || meta.InvoiceDate || headResult.EwayBillDate) || '',
             }
           })

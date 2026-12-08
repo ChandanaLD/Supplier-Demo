@@ -138,6 +138,17 @@ async function odataMerge(path, body) {
   return true
 }
 
+function sortAsnsDesc(list) {
+  return list.sort((a, b) => {
+    const asnA = String(a.asnId || '').trim()
+    const asnB = String(b.asnId || '').trim()
+    if (!asnA && !asnB) return 0
+    if (!asnA) return 1
+    if (!asnB) return -1
+    return asnB.localeCompare(asnA, undefined, { numeric: true, sensitivity: 'base' })
+  })
+}
+
 export const createMovementApi = {
   /**
    * Search available ASNs from ZCDS_ACTIVE_ASN (backend entity carrying only active ASNs)
@@ -202,7 +213,7 @@ export const createMovementApi = {
             asnYear: String(new Date().getFullYear()),
             invoiceNumber: r.Invoice || head.Invoice || head.InvoiceNo || head.Invoice_Num || '',
             invoiceAmount: parseFloat(r.Invoiceamount || head.Invoiceamount || head.InvoiceAmount || '0') || 0,
-            invoiceValue: parseFloat(r.Invoicevalue || head.Invoicevalue || head.InvoiceAmount || '0') || 0,
+            invoiceValue: parseFloat(r.Invoicevalue || r.InvoiceValue || head.Invoicevalue || head.InvoiceValue || '0') || 0,
             invoiceDate: r.Invoicedate || head.Invoicedate || head.InvoiceDate || '',
             companyCode: r.Companycode || r.CompanyCode || head.Companycode || head.CompanyCode || '1810',
             supplierCode: r.Suppliercode || r.Supplier || head.Suppliercode || head.Supplier || '',
@@ -226,7 +237,7 @@ export const createMovementApi = {
               (a.plant || '').toLowerCase().includes(q)
           )
         }
-        if (results.length > 0) return results
+        if (results.length > 0) return sortAsnsDesc(results)
       }
 
       // Fallback: If ZCDS_ACTIVE_ASN was empty, try raw ZP_PUR_ASN_HEAD
@@ -259,7 +270,7 @@ export const createMovementApi = {
               (a.plant || '').toLowerCase().includes(q)
           )
         }
-        if (results.length > 0) return results
+        if (results.length > 0) return sortAsnsDesc(results)
       }
     } catch (err) {
       console.warn('[CreateMovement.searchAsns] Active ASN fetch error:', err.message)
@@ -511,7 +522,7 @@ export const createMovementApi = {
               body: JSON.stringify({
                 TrackingId: generatedTrackNo,
                 AsnNo: formattedAsnNo,
-                Asnamount: (parseFloat(asn.invoiceAmount) || 0).toFixed(2),
+                Asnamount: (parseFloat(asn.invoiceValue ?? asn.invoiceAmount) || 0).toFixed(2),
                 CreatedBy: authConfig.loginId || '',
                 CreatedAt: `/Date(${Date.now()})/`,
                 Iscancelled: '',
