@@ -306,6 +306,7 @@ function mapHeader(raw) {
     vendor: vendorNo,
 
     vendorNo,
+    vendorName,
 
     vendorAddress: vendorAddr,
 
@@ -578,6 +579,7 @@ function mapPoDetail(header, items = [], confirmedMap = new Map(), schs = []) {
 }
 
 function mapConfirmRow(raw) {
+  const unit = str(raw.Uom || raw.PurchaseOrderQuantityUnit)
   return {
     poNo:            str(raw.Po_No),
     itemNo:          str(raw.Item_No),
@@ -598,7 +600,8 @@ function mapConfirmRow(raw) {
     shipDateIso:     sapDateToIso(raw.ShipDate),
     storageBin:      str(raw.StorageBin),
     netPrice:        str(raw.Net_Price),
-    uom:             str(raw.Uom),
+    uom:             unit,
+    deliveryUnit:    unit,
     alreadyConfirmed: !!raw.alreadyConfirmed,
   }
 }

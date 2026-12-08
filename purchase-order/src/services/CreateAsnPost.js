@@ -140,19 +140,19 @@ async function postJson(url, csrfToken, body) {
   return json.d || json
 }
 
-async function patchJson(url, csrfToken, body) {
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: { ...getHeaders(), 'X-CSRF-Token': csrfToken, 'If-Match': '*' },
-    credentials: 'include',
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) throw await readError(res)
-  return {}
-}
+// async function patchJson(url, csrfToken, body) {
+//   const res = await fetch(url, {
+//     method: 'POST',
+//     headers: { ...getHeaders(), 'X-CSRF-Token': csrfToken, 'If-Match': '*' },
+//     credentials: 'include',
+//     body: JSON.stringify(body),
+//   })
+//   if (!res.ok) throw await readError(res)
+//   return {}
+// }
 
-// Escapes a value for use inside an OData key predicate: Key='value'
-const keyVal = (v) => encodeURIComponent(String(v ?? '').replace(/'/g, "''"))
+// // Escapes a value for use inside an OData key predicate: Key='value'
+// const keyVal = (v) => encodeURIComponent(String(v ?? '').replace(/'/g, "''"))
 
 // First non-empty value among several possible property names.
 // Case-insensitive: the HTTP handler returns lowercase keys ("asnnumber", "status", ...).
@@ -333,9 +333,9 @@ async function fetchODataCsrfToken() {
 }
 
 /**
- * After the HTTP service returns the ASN number, persist the ASN into
- * ZP_PUR_ASN_HEAD (1 call) and ZP_PUR_ASN_ITEM (1 call per selected item).
- * On a normal save (not a draft) the head is then marked Issaved = 'X'.
+ * After the HTTP service returns the ASN number, persist the ASN with POST calls only:
+ *   - ZP_PUR_ASN_HEAD (1 call)  -> Isdraft = 'X' for a draft, Issaved = 'X' for a normal save
+ *   - ZP_PUR_ASN_ITEM (1 call per selected item)
  *
  * Resumable: if a save fails part-way, the thrown error carries
  *   e.headSaved  (true once the head row exists) and
@@ -354,9 +354,13 @@ export async function saveAsnToOData({
 }) {
   if (!asnNumber) throw new Error('ASN number is missing, cannot post to OData')
 
-  // Reuse the same payload builder, then stamp the ASN number from the HTTP service
   const { head, items } = buildAsnPayload({ poNo, invoice, selectedItems, header, isDraft })
   head.Asnnumber = str(asnNumber)
+  // Draft  -> Isdraft 'X', Issaved empty
+  // Save   -> Issaved 'X', Isdraft empty
+  head.Isdraft = isDraft ? 'X' : ''
+  head.Issaved = isDraft ? '' : 'X'
+
   const itemPayloads = items.map(it => ({ ...it, Asnnumber: str(asnNumber) }))
 
   const csrfToken = await fetchODataCsrfToken()
@@ -376,23 +380,6 @@ export async function saveAsnToOData({
       e.message = `ASN item ${item.Asnitem} (PO item ${item.Poitem}) failed: ${e.message}`
       e.headSaved = true
       e.itemsSaved = i
-      throw e
-    }
-  }
-
-  // 3. Mark the ASN as saved only after the head and every item were written.
-  //    Drafts keep Issaved empty.
-  if (!isDraft) {
-    const headUrl =
-      `${ODATA_BASE}/ZP_PUR_ASN_HEAD(` +
-      `Invoice='${keyVal(head.Invoice)}',Companycode='${keyVal(head.Companycode)}',` +
-      `Suppliercode='${keyVal(head.Suppliercode)}',Asnnumber='${keyVal(head.Asnnumber)}')`
-    try {
-      await patchJson(headUrl, csrfToken, { Issaved: 'X' })
-    } catch (e) {
-      e.message = `ASN ${asnNumber} rows were saved, but marking it as saved failed: ${e.message}`
-      e.headSaved = true
-      e.itemsSaved = itemPayloads.length // retry skips head and items and only repeats this step
       throw e
     }
   }

@@ -343,10 +343,10 @@ function ConfirmView({ agreement, onBack, onSuccess }) {
                       <div className="font-semibold text-[#0a6ed1] text-[12px]">{r.materialNo || '—'}</div>
                       <div className="text-[#6a6d70] text-[11px] truncate max-w-[160px]">{r.materialDesc || ''}</div>
                     </td>
-                    <td className="py-3 px-3 font-semibold text-[#32363a]">{r.poQty || '—'}{r.deliveryUnit}</td>
-                    <td className="py-3 px-3 text-[#32363a]">{r.confirmedQty || '—'}{r.deliveryUnit}</td>
-                    <td className="py-3 px-3 text-[#32363a]">{r.delQty || '—'}{r.deliveryUnit}</td>
-                    <td className="py-3 px-3 text-[#32363a]">{r.asnQty || '—'}{r.deliveryUnit}</td>
+                    <td className="py-3 px-3 font-semibold text-[#32363a]">{r.poQty || '—'} {r.deliveryUnit}</td>
+                    <td className="py-3 px-3 text-[#32363a]">{r.confirmedQty || '—'} {r.deliveryUnit}</td>
+                    <td className="py-3 px-3 text-[#32363a]">{r.delQty || '—'} {r.deliveryUnit}</td>
+                    <td className="py-3 px-3 text-[#32363a]">{r.asnQty || '—'} {r.deliveryUnit}</td>
                     <td className="py-3 px-3 text-[#32363a]">{r.confDateDisplay || '—'}</td>
                     <td className="py-3 px-3 text-[#32363a]">{r.shipDateDisplay || '—'}</td>
                   </tr>
@@ -879,8 +879,8 @@ export default function PurchaseOrder() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[14px]">
                       <div>
                         <div className="text-[11px] uppercase tracking-wider text-[#6a6d70] font-semibold mb-1">Vendor</div>
-                        {/* <div className="text-[#32363a] font-medium">{agreement.vendor || '—'}</div> */}
-                        <div className="text-[#32363a] font-medium">{agreement.supplierName || '—'}</div>
+                        <div className="text-[#32363a] font-medium">{agreement.vendor || '—'}</div>
+                        {/* <div className="text-[#32363a] font-medium">{agreement.vendorName || '—'}</div> */}
                       </div>
                       <div>
                         <div className="text-[11px] uppercase tracking-wider text-[#6a6d70] font-semibold mb-1">Plant</div>

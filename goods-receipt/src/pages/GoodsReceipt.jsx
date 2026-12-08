@@ -408,7 +408,7 @@ export default function GoodsReceipt() {
     setPosted(null)
     setLookupOpen(false)
     // Start collapsed on small screens so the items are visible without scrolling
-    setDetailsExpanded(!isCompactScreen())
+    setDetailsExpanded(true)
   }
 
   const updateLine = (item, patch) =>
@@ -547,8 +547,8 @@ export default function GoodsReceipt() {
                       type="button"
                       onClick={() => setDetailsExpanded((p) => !p)}
                       className="w-7 h-7 flex items-center justify-center rounded-lg text-[#0a6ed1] bg-[#eff6ff] hover:bg-[#dbeafe] border border-[#bfdbfe]/60 transition-all cursor-pointer active:scale-95"
-                      title={detailsExpanded ? 'Collapse details' : 'Expand details'}
-                      aria-label={detailsExpanded ? 'Collapse details' : 'Expand details'}
+                      title={detailsExpanded ? 'Expand details' :'Collapse details' }
+                      aria-label={detailsExpanded ? 'Expand details' :'Collapse details'}
                     >
                       {detailsExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                     </button>
