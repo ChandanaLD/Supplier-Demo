@@ -108,6 +108,7 @@ export function buildAsnPayload({ poNo, invoice, selectedItems, header = {}, isD
       Packingmaterialqty:  str(it.packingMaterialQty || '1'),
       Spq:                 str(it.spq),
       Pdirno:              str(it.pdirNo),
+      HSNCode:             str(it.hsnCode),
     }
   })
 
@@ -221,11 +222,12 @@ async function callAsnHttp(payload, { requireAsnNumber }) {
 
   // Handler returns lowercase "asnnumber"; other casings are accepted too
   const asnNumber = str(pick(data, 'ASNNUMBER', 'AsnNum', 'asnNumber'))
+  const asnYear = str(pick(data, 'ASNYEAR', 'AsnYear'))
   if (requireAsnNumber && !asnNumber) {
     throw new Error('ZHTTP_ASN_CREATE did not return an ASN number — nothing was saved.')
   }
 
-  return { data, sapStatus, asnNumber }
+  return { data, sapStatus, asnNumber,asnYear }
 }
 
 /**
@@ -261,13 +263,14 @@ export async function postCreateAsn({
     items,
   }
 
-  const { data, sapStatus, asnNumber } = await callAsnHttp(payload, { requireAsnNumber: true })
+  const { data, sapStatus, asnNumber, asnYear } = await callAsnHttp(payload, { requireAsnNumber: true })
 
   return {
     ...data,
     Status: sapStatus,
     AsnNum: asnNumber,
-    FisYear: str(pick(data, 'FISYEAR')) || String(new Date().getFullYear()),
+    AsnYear: asnYear,
+    FisYear: asnYear || str(pick(data, 'FISYEAR')) || String(new Date().getFullYear()),
     Po_No: str(pick(data, 'PURCHASEORDER')) || poNo,
     InvoiceNum: str(pick(data, 'INVOICE')) || invoice.number,
   }
@@ -344,6 +347,7 @@ async function fetchODataCsrfToken() {
  */
 export async function saveAsnToOData({
   asnNumber,
+  asnYear = '',
   poNo,
   invoice,
   selectedItems,
@@ -356,6 +360,7 @@ export async function saveAsnToOData({
 
   const { head, items } = buildAsnPayload({ poNo, invoice, selectedItems, header, isDraft })
   head.Asnnumber = str(asnNumber)
+  head.Asnyear = str(asnYear)
   // Draft  -> Isdraft 'X', Issaved empty
   // Save   -> Issaved 'X', Isdraft empty
   head.Isdraft = isDraft ? 'X' : ''

@@ -537,6 +537,7 @@ export default function CreateASN() {
       try {
         await saveAsnToOData({
           asnNumber: res.AsnNum,
+          asnYear: res.AsnYear,
           poNo,
           invoice,
           selectedItems,
@@ -547,6 +548,7 @@ export default function CreateASN() {
         console.error('[ASN] OData save failed:', odataErr)
         setSaveFailed({
           asnNum: res.AsnNum,
+          asnYear: res.AsnYear,
           fisYear: res.FisYear,
           invoice,
           items: selectedItems,
@@ -582,6 +584,7 @@ export default function CreateASN() {
       // 4. Drafts are listed in the Advance Shipment Notes application, not on this page.
       setSuccessModal({
         asnNum: res.AsnNum,
+        asnYear: res.AsnYear,
         poNo: res.Po_No || poNo,
         invoiceNum: res.InvoiceNum || invoiceNumber,
         count: selectedItems.length,
@@ -603,6 +606,7 @@ export default function CreateASN() {
     try {
       await saveAsnToOData({
         asnNumber: saveFailed.asnNum,
+        asnYear: saveFailed.asnYear,
         poNo,
         invoice: saveFailed.invoice,
         selectedItems: saveFailed.items,
@@ -1238,7 +1242,7 @@ export default function CreateASN() {
             <div className="bg-[#f9fafb] border border-[#e5e7eb] rounded-xl p-4 text-[13px] text-left space-y-2 mb-6">
               <div className="flex justify-between">
                 <span className="text-[#6b7280]">ASN Number:</span>
-                <strong className="text-[#0a6ed1]">{successModal.asnNum}</strong>
+                <strong className="text-[#0a6ed1]">{successModal.asnNum}{successModal.asnYear ? `/${successModal.asnYear}` : ''}</strong>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#6b7280]">PO Number:</span>

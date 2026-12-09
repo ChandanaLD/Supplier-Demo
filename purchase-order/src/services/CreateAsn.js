@@ -14,6 +14,16 @@ const getHeaders = () => ({
 const num = (v) => Number(String(v ?? '').trim() || 0)
 const str = (v) => String(v ?? '').trim()
 const stripZeros = (v) => str(v).replace(/^0+/, '')
+const pickCi = (obj, ...keys) => {
+  if (!obj) return ''
+  const lower = {}
+  for (const [k, v] of Object.entries(obj)) lower[k.toLowerCase()] = v
+  for (const k of keys) {
+    const v = lower[k.toLowerCase()]
+    if (v !== undefined && v !== null && String(v).trim() !== '') return v
+  }
+  return ''
+}
 
 // Accepts '/Date(ms)/', 'YYYYMMDD' or 'YYYY-MM-DD' and returns 'YYYY-MM-DD' (or '')
 export function sapDateToIso(v) {
@@ -197,7 +207,7 @@ export const createAsnService = {
           Netprice: it.NetPriceAmount || it.NetAmount || '0.00',
           Storageloc: it.StorageLocation,
           Shipmentdate: sch?.ScheduleLineDeliveryDate,
-          Hsn_Code: it.CommodityCode,
+          Hsn_Code: pickCi(it, 'HSNCode', 'CommodityCode', 'HsnCode', 'Hsn'),
           // Per-unit tax amounts from ZCDS_PURCHASEITEM (lowercase cgst / sgst / igst)
           Cgst: it.cgst,
           Sgst: it.sgst,
