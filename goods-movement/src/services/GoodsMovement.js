@@ -200,6 +200,9 @@ const SHIP_DATE_NAMES = ['shipdate', 'shipmentdate']
 const SHIP_TIME_NAMES = ['shiptime', 'shipmenttime']
 const ETA_NAMES = ['eta', 'etadate', 'estimatedarrival', 'deliverydate']
 const ASN_IBD_NAMES = ['ibdnumber', 'inbounddelivery']
+const GATE_NO_NAMES = ['reportgateno', 'reportgatenumber', 'gateno', 'gatenumber']
+const UNLOADING_POINT_NAMES = ['unloadingpoint', 'unloadpoint', 'ablad']
+const DOC_TYPE_NAMES = ['purchaseordertype', 'documenttype', 'doctype', 'purchasingdocumenttype', 'bsart']
 
 // Value of the first property of `obj` whose normalised name is in `names`
 const pickProp = (obj, names) => {
@@ -211,6 +214,15 @@ const pickProp = (obj, names) => {
     }
   }
   return ''
+}
+
+// /Date(ms)/ , /Date(ms+0000)/ or ISO text -> milliseconds (0 when empty / unreadable)
+export const sapMs = (v) => {
+  if (!v) return 0
+  const m = String(v).match(/\/Date\((-?\d+)/)
+  if (m) return parseInt(m[1], 10)
+  const t = Date.parse(String(v))
+  return isNaN(t) ? 0 : t
 }
 
 // "PT14H41M17S" / "144117" / "14:41:17" -> "14:41:17"
@@ -369,6 +381,17 @@ const mapHeadItem = (d) => {
     totalAsnAmount: parseFloat(d.TotalAsnAmount || '0.00'), // replaced by Σ ZP_TRACKING_ASN-Asnamount in getTracking
     ibdNumber: d.IBDnumber || d.IbdNumber || d.IBDNumber || d.ibdNumber || '',
     timeline: buildTimelineFromHead(d),
+    // Raw values for the Print challan (formatted in generateShipmentNote.js)
+    createdAtRaw: d.CreatedAt || '',
+    shipDateRaw: pickProp(d, SHIP_DATE_NAMES) || '',
+    shipTimeRaw: pickProp(d, SHIP_TIME_NAMES) || '',
+    etaRaw: pickProp(d, ETA_NAMES) || '',
+    supplierAddress: d.SupplierLocation || '',
+    // Not in ZSB_TRACKING yet (asked from backend); picked up automatically once a field with one of these names exists
+    reportGateNo: String(pickProp(d, GATE_NO_NAMES) || '').trim(),
+    unloadingPoint: String(pickProp(d, UNLOADING_POINT_NAMES) || '').trim(),
+    // Head cancelled even if the status text was changed later
+    isCancelled: !!(d.CancelledAt || String(d.CancelledBy || '').trim()),
     asns: [],
   }
 }
@@ -476,6 +499,37 @@ async function rowPathsOfTracking(trackingNo) {
 // Invoice is part of the ZP_PUR_ASN_HEAD key, so it cannot be changed there. Confirm the name with backend.
 export const TRACKING_ASN_INVOICE_FIELD = 'Invoice'
 
+// Purchasing document type per PO / scheduling agreement (e.g. ZNB), for the challan's "<type>/<storage loc>" line.
+// Interim until backend puts the document type on the ASN: PO header first, then scheduling agreement header.
+const SA_ODATA_SRV = '/sap/opu/odata/sap/ZSB_SCHEDULEAGREEMENT'
+async function lookupDocTypes(url, keyField, typeField, ids) {
+  const out = new Map()
+  if (!ids.length) return out
+  try {
+    const filter = ids.map((id) => `${keyField} eq '${id}'`).join(' or ')
+    const res = await fetch(`${url}?$filter=${encodeURIComponent(filter)}&$format=json`, { headers: getHeaders(), credentials: 'include' })
+    if (!res.ok) throw new Error(`${res.status}`)
+    const data = await res.json()
+    for (const r of data.d?.results || []) {
+      const id = String(r[keyField] || '').trim()
+      const type = String(r[typeField] || '').trim()
+      if (id && type && !out.has(id)) out.set(id, type)
+    }
+  } catch (err) {
+    console.warn('[GoodsMovement.getDocTypes] lookup notice:', url, err.message)
+  }
+  return out
+}
+
+export async function getDocTypes(poNumbers = []) {
+  const ids = [...new Set(poNumbers.flatMap((p) => String(p || '').split(',')).map((p) => p.trim()).filter(Boolean))]
+  const result = await lookupDocTypes(`${ASN_ODATA_SRV}/ZCDS_PURCHASE_HEADER`, 'PurchaseOrder', 'PurchaseOrderType', ids)
+  const rest = ids.filter((id) => !result.has(id))
+  const sa = await lookupDocTypes(`${SA_ODATA_SRV}/ZCDS_SCHDULEAGR_HEAD`, 'SchedulingAgreement', 'PurchasingDocumentType', rest)
+  for (const [k, v] of sa) result.set(k, v)
+  return result
+}
+
 export const goodsMovementApi = {
   async listTrackings({ search = '' } = {}) {
     try {
@@ -545,6 +599,7 @@ export const goodsMovementApi = {
           // Total line items per ASN = number of ZP_PUR_ASN_ITEM rows (same as Gate In)
           const itemCountMap = new Map()
           const itemSlocMap = new Map()
+          const itemPoMap = new Map()
           try {
             const itemFilter = asnList
               .map(a => `Asnnumber eq '${String(a.AsnNo || '').trim()}'`)
@@ -558,6 +613,13 @@ export const goodsMovementApi = {
               for (const it of (itemData.d?.results || [])) {
                 const key = String(it.Asnnumber || '').trim().replace(/^0+/, '')
                 if (key) itemCountMap.set(key, (itemCountMap.get(key) || 0) + 1)
+                // Purchase order(s) of the ASN's items (challan PO when the ASN head has none)
+                const itemPo = String(it.Purchaseorder || '').trim()
+                if (key && itemPo) {
+                  const poSet = itemPoMap.get(key) || new Set()
+                  poSet.add(itemPo)
+                  itemPoMap.set(key, poSet)
+                }
                 // Storage location is on the items; list each distinct one per ASN
                 const sloc = String(it.Storageloc || it.StorageLoc || '').trim()
                 if (key && sloc) {
@@ -600,8 +662,23 @@ export const goodsMovementApi = {
               companyCode: String(meta.Companycode || '').trim(),
               purchaseOrder: String(meta.Purchaseorder || '').trim(),
               invoiceDate: fromSapDateDisplay(meta.Invoicedate || meta.InvoiceDate || headResult.EwayBillDate) || '',
+              // Challan only: the ASN's own invoice date (no E-way bill fallback) and PO(s)
+              invoiceDateRaw: meta.Invoicedate || meta.InvoiceDate || '',
+              poNumber: String(meta.Purchaseorder || '').trim() || [...(itemPoMap.get(rawAsn.replace(/^0+/, '')) || [])].join(', '),
+              createdAtRaw: a.CreatedAt || '',
+              // Backend fields when they exist on ZP_PUR_ASN_HEAD (gate no / unloading point / document type)
+              reportGateNo: String(pickProp(meta, GATE_NO_NAMES) || '').trim(),
+              unloadingPoint: String(pickProp(meta, UNLOADING_POINT_NAMES) || '').trim(),
+              docType: String(pickProp(meta, DOC_TYPE_NAMES) || '').trim(),
             }
           })
+          // Old heads have no CreatedAt: use the earliest ZP_TRACKING_ASN.CreatedAt (same as the ASN app)
+          if (!item.createdAtRaw) {
+            const ms = asnList
+              .map((a) => sapMs(a.CreatedAt))
+              .filter((n) => n > 0)
+            if (ms.length) item.createdAtRaw = `/Date(${Math.min(...ms)})/`
+          }
         }
         return item
       }

@@ -271,6 +271,8 @@ export default function GoodsMovement() {
   // Print Tracking
   const handlePrint = async () => {
     if (!tracking || printLoading) return
+    // No challan for a cancelled tracking
+    if (String(tracking.status || '').toLowerCase().includes('cancel') || tracking.isCancelled) return
     setPrintLoading(true)
     try {
       await generateShipmentNote(tracking)
@@ -398,7 +400,8 @@ export default function GoodsMovement() {
   }
 
   const isYetToShip = String(tracking?.status || '').toLowerCase().includes('yet to ship')
-  const isCancelled = String(tracking?.status || '').toLowerCase().includes('cancel')
+  // Cancelled = status text says so, or the head carries a cancellation (CancelledAt / CancelledBy)
+  const isCancelled = String(tracking?.status || '').toLowerCase().includes('cancel') || !!tracking?.isCancelled
   // Edit Details only when SAP says 'In Transit' (no tab for a blank status)
   const isInTransit = String(tracking?.status || '').toLowerCase() === 'in transit'
 
@@ -1021,7 +1024,7 @@ export default function GoodsMovement() {
                 {!isCancelled && (
                 <div className="flex-shrink-0 px-4 sm:px-6 lg:px-8 py-3.5 border-t border-[#e4e9f1] bg-white flex flex-wrap items-center justify-between gap-3 shadow-[0_-2px_10px_rgba(0,0,0,0.04)] z-20">
                   {/* Left Print Button (hidden when Yet to Ship or Cancelled) */}
-                  {!isYetToShip && (
+                  {!isYetToShip && !isCancelled && (
                     <button
                       type="button"
                       onClick={handlePrint}
