@@ -335,7 +335,7 @@ function mapItem(d) {
     quantity: qty,
     unit: str(d.Unit) || 'NO',
     amount: calculatedAmt > 0 ? calculatedAmt : num(d.Netprice),
-    hsnSac: str(d.Hsncode || d.HsnCode),
+    hsnSac: str(d.HSNCode || d.Hsncode || d.HsnCode),
     igst:   num(d.Igst ?? d.igst),
     cgst:   num(d.Cgst ?? d.cgst),
     sgstUtgst: num(d.Sgst ?? d.sgst),

@@ -105,7 +105,7 @@ const mapAsnItem = (raw) => ({
   unit: str(raw.Unit),
   netPrice: num(raw.Netprice),
   currency: str(raw.Currency) || 'INR',
-  hsnCode: str(raw.Hsncode || raw.CommodityCode),
+  hsnCode: str(raw.HSNCode || raw.Hsncode || raw.HsnCode || raw.CommodityCode),
   storageBin: str(raw.Storagebin),
   storageLoc: str(raw.Storageloc),
   physicalQty: num(raw.Physicalqty),
