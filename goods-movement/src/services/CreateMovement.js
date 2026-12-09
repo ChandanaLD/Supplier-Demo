@@ -168,7 +168,7 @@ export const createMovementApi = {
       let results = rows
         .map((r) => ({
           asnId: String(r.Asnnumber || r.AsnNo || '').trim(),
-          asnYear: String(r.Asnyear || r.AsnYear || '').trim() || String(new Date().getFullYear()),
+          asnYear: String(r.Asnyear || r.AsnYear || '').trim(),
           invoiceNumber: r.Invoice || '',
           invoiceAmount: parseFloat(r.Invoiceamount || '0') || 0,
           invoiceValue: parseFloat(r.Invoicevalue || '0') || 0,
@@ -226,7 +226,7 @@ export const createMovementApi = {
    * Step 1: POST to custom HTTP service /sap/bc/http/sap/ZHTTP_TRACKING
    * with type='T' to generate official TrackingId from SAP backend number range
    */
-  async postCreateMovementHttp(form) {
+  async postCreateMovementHttp(form, createdMs = Date.now()) {
     const primaryAsn = form.asnNums?.[0] || {}
     const companyCode = form.companyCode || primaryAsn.companyCode || '1810'
     const supplierCode = String(primaryAsn.supplierCode || form.supplierCode || '').trim()
@@ -254,6 +254,8 @@ export const createMovementApi = {
         SafetyEquipmentFlag: !!form.safetyEquipments,
         SafetyGuardFlag: !!form.safetyGuardForMaterial,
         Status: 'Yet to Ship',
+        // Creation date/time (UTC); the same moment is saved on ZP_TRACKING_HEAD below
+        CreatedAt: getSapTimestamp(new Date(createdMs)),
       },
       asn: (form.asnNums || []).map((a) => ({
         Invoice: a.invoiceNumber || '',
@@ -372,11 +374,13 @@ export const createMovementApi = {
    */
   async createMovement(form) {
     const year = String(new Date().getFullYear())
+    // One creation timestamp for the HTTP call, ZP_TRACKING_HEAD and ZP_TRACKING_ASN
+    const createdMs = Date.now()
 
     // 1. Call HTTP service
     let httpResult
     try {
-      httpResult = await this.postCreateMovementHttp(form)
+      httpResult = await this.postCreateMovementHttp(form, createdMs)
     } catch (httpErr) {
       console.error('[CreateMovement] HTTP service error:', httpErr)
       throw new Error(`Tracking number generation failed: ${httpErr.message}`)
@@ -417,6 +421,9 @@ export const createMovementApi = {
         SafetyEquipmentFlag: !!form.safetyEquipments,
         SafetyGuardFlag: !!form.safetyGuardForMaterial,
         Status: 'Yet to Ship',
+        // ZP_TRACKING_HEAD-CreatedAt (Edm.DateTimeOffset); SAP does not fill it. Read by the ASN app's
+        // Shipment tab (Creation Date / Creation Time) and GM's Created date
+        CreatedAt: `/Date(${createdMs})/`,
       }
 
       const res = await fetch(`${SRV}/ZP_TRACKING_HEAD`, {
@@ -449,7 +456,7 @@ export const createMovementApi = {
                 AsnNo: formattedAsnNo,
                 Asnamount: (parseFloat(asn.invoiceValue ?? asn.invoiceAmount) || 0).toFixed(2),
                 CreatedBy: authConfig.loginId || '',
-                CreatedAt: `/Date(${Date.now()})/`,
+                CreatedAt: `/Date(${createdMs})/`,
                 Iscancelled: '',
               }),
             })

@@ -992,9 +992,9 @@ export default function GoodsMovement() {
                               <td
                                 onClick={() => handleNavigateToAsn(asn.asnId)}
                                 className="py-3.5 px-4 font-semibold text-[#0a6ed1] cursor-pointer hover:underline hover:text-[#085caf] transition-colors"
-                                title={`Open ${asn.asnId} in Advance Shipment Notes`}
+                                title={`Open ${asn.asnYear ? `${asn.asnId}/${asn.asnYear}` : asn.asnId} in Advance Shipment Notes`}
                               >
-                                {asn.asnId}
+                                {asn.asnYear ? `${asn.asnId}/${asn.asnYear}` : asn.asnId}
                               </td>
                               <td className="py-3.5 px-4 text-[#334155]">{asn.totalLineItems ? asn.totalLineItems : '—'}</td>
                               <td className="py-3.5 px-4 text-[#334155] font-semibold text-[#0f2d59]">{asn.ibdNumber || '—'}</td>

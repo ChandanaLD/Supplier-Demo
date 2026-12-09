@@ -584,7 +584,7 @@ export const goodsMovementApi = {
             const meta = purMetaMap.get(rawAsn) || purMetaMap.get(rawAsn.replace(/^0+/, '')) || {}
             return {
               asnId: rawAsn,
-              asnYear: '2026',
+              asnYear: String(meta.Asnyear || meta.AsnYear || a.Asnyear || a.AsnYear || item.year).trim(),
               isCancelled: a.Iscancelled || '',
               totalLineItems: itemCountMap.get(rawAsn.replace(/^0+/, '')) || '',
               // Each ASN has its own IBD on ZP_TRACKING_ASN; the head IBD only when there is one ASN

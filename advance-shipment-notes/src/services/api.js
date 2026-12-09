@@ -536,6 +536,7 @@ const pick = (row, keys) => {
 async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
   try {
     let trackingId = str(hintTrackingNo)
+    let link = null
 
     if (!trackingId && asnNum) {
       const alt = stripZeros(asnNum)
@@ -544,7 +545,7 @@ async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
         : `AsnNo eq '${asnNum}'`
       const linkJson = await odataGet(
         `/ZP_TRACKING_ASN?$filter=${encodeURIComponent(f)}&$format=json`, TRACKING_BASE)
-      const link = (linkJson.d?.results || [])[0]
+      link = (linkJson.d?.results || [])[0] || null
       trackingId = pick(link, ['TrackingId', 'TrackingNo', 'Trackingid'])
     }
     if (!trackingId) return null
@@ -558,8 +559,25 @@ async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
     const t = (headJson.d?.results || [])[0]
     if (!t) return null
 
-    const created = splitSapTimestamp(t.CreatedAt)
-    const createdAt = parseSapTimestamp(t.CreatedAt)
+    // Creation date/time: ZP_TRACKING_HEAD-CreatedAt (sent by Goods Movement on create). Trackings
+    // created before that have it null, so fall back to this ASN's ZP_TRACKING_ASN-CreatedAt.
+    let createdRaw = t.CreatedAt
+    if (!parseSapTimestamp(createdRaw)) {
+      if (!link) {
+        try {
+          const lj = await odataGet(
+            `/ZP_TRACKING_ASN?$filter=${encodeURIComponent(`TrackingId eq '${trackingId}'`)}&$format=json`,
+            TRACKING_BASE)
+          const rows = lj.d?.results || []
+          link = rows.find((r) => sameAsn(r.AsnNo, asnNum)) || rows[0] || null
+        } catch (e) {
+          console.warn('[ASN] Could not load tracking ASN link for', trackingId, e.message)
+        }
+      }
+      createdRaw = link?.CreatedAt
+    }
+    const created = splitSapTimestamp(createdRaw)
+    const createdAt = parseSapTimestamp(createdRaw)
     return {
       trackingNo: str(t.TrackingId),
       // Year for the Goods Movement link (same rule as GM's trackingYearOf: Trackingyear, else created year)

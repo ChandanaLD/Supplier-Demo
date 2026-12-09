@@ -726,7 +726,9 @@ const handleSuccessOk = () => {
                           className={`border-b border-[#f0f0f0] transition-colors ${alreadyAdded ? 'opacity-40 cursor-not-allowed bg-[#f5f6f7]' : 'hover:bg-[#ebf5ff] cursor-pointer'
                             }`}
                         >
-                          <td className="py-3 px-4 font-semibold text-[#0a6ed1]">{row.asnId}</td>
+                          <td className="py-3 px-4 font-semibold text-[#0a6ed1]">
+                            {row.asnYear ? `${row.asnId}/${row.asnYear}` : row.asnId}
+                          </td>
                           <td className="py-3 px-4 text-[#6a6d70]">{row.purchaseOrder || row.asnYear || '-'}</td>
                           <td className="py-3 px-4 text-[#32363a] font-medium">{row.plant}</td>
                           <td className="py-3 px-4 text-[#32363a]">{row.invoiceNumber}</td>
