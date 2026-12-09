@@ -671,7 +671,8 @@ export default function PurchaseOrder() {
   }, [agreements])
 
   const filteredAgreements = useMemo(() => {
-    return agreements.filter(a => {
+  return agreements
+    .filter(a => {
       const q = searchQuery.trim().toLowerCase()
       const matchSearch = !q ||
         (a.id || '').toLowerCase().includes(q) ||
@@ -680,10 +681,20 @@ export default function PurchaseOrder() {
         (a.plant || '').toLowerCase().includes(q) ||
         (a.vendor || '').toLowerCase().includes(q) ||
         (a.vendorNo || '').toLowerCase().includes(q)
-      const matchPlant = selectedPlants.length === 0 || selectedPlants.includes(a.plant)
+
+      const matchPlant = selectedPlants.length === 0 ||
+        selectedPlants.includes(a.plant)
+
       return matchSearch && matchPlant
     })
-  }, [agreements, searchQuery, selectedPlants])
+    .sort((a, b) =>
+      String(b.poNo || b.id || '').localeCompare(
+        String(a.poNo || a.id || ''),
+        undefined,
+        { numeric: true }
+      )
+    )
+}, [agreements, searchQuery, selectedPlants])
 
   const dateError = useMemo(() => {
     if (!fromDate || !toDate) return null

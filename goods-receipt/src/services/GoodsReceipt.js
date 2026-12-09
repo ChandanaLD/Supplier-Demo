@@ -272,6 +272,29 @@ async function odataGet(srv, path) {
   }
   return res.json()
 }
+// Company / supplier info for the page header (same source the ASN app uses)
+const _poHeaderCache = new Map()
+async function getPoHeaderInfo(po) {
+  const key = str(po)
+  if (!key) return null
+  if (_poHeaderCache.has(key)) return _poHeaderCache.get(key)
+  try {
+    const data = await odataGet(ASN_SRV, `/ZCDS_PURCHASE_HEADER?$filter=${encodeURIComponent(`PurchaseOrder eq '${q(key)}'`)}`)
+    const row = data.d?.results?.[0]
+    const info = row ? {
+      companyCode: str(row.CompanyCode),
+      companyCodeName: str(row.CompanyCodeName),
+      supplierCode: str(row.Supplier).replace(/^0+/, ''),
+      supplierName: str(row.SupplierFullName || row.Supplier),
+      supplierLocation: str(row.supplieraddress || row.SupplierAddress),
+    } : null
+    _poHeaderCache.set(key, info)
+    return info
+  } catch (err) {
+    console.warn('[GoodsReceipt] PO header lookup notice:', key, err.message)
+    return null // failures are not cached
+  }
+}
 
 const csrfCache = {}
 async function fetchCsrfToken(srv, force = false) {
@@ -461,7 +484,23 @@ const api = {
     const items = (iRes.d?.results || [])
       .filter((i) => !isFlag(i.Iscancel) && num(i.Asnavlqty) > 0)
       .map(mapAsnItem)
-    return mapAsnHead(raw, items, head, link)
+    const mapped = mapAsnHead(raw, items, head, link)
+
+    // Header strip: PO header first, tracking head as fallback (display-only fields)
+    const po = await getPoHeaderInfo(mapped.purchaseOrder)
+
+    const code = po?.companyCode || mapped.companyCode
+    const codeName = po?.companyCodeName || ''
+    mapped.headerCompany = `${code}${codeName ? ` (${codeName})` : ''}`
+
+    const sName = po?.supplierName || mapped.supplierName
+    const sCode = po?.supplierCode || stripZeros(mapped.vendorCode)
+    mapped.headerSupplier = sName
+      ? `${sName}${sCode && !sName.includes(sCode) ? ` (${sCode})` : ''}`
+      : sCode
+    mapped.headerLocation = po?.supplierLocation || mapped.supplierLocation || ''
+
+    return mapped
   },
 
   /**

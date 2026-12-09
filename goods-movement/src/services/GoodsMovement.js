@@ -530,6 +530,34 @@ export async function getDocTypes(poNumbers = []) {
   return result
 }
 
+// Company / supplier info for the page header (same source the ASN app uses)
+const _poHeaderCache = new Map()
+export async function getPoHeaderInfo(po) {
+  const key = String(po || '').trim()
+  if (!key) return null
+  if (_poHeaderCache.has(key)) return _poHeaderCache.get(key)
+  try {
+    const res = await fetch(
+      `${ASN_ODATA_SRV}/ZCDS_PURCHASE_HEADER?$filter=${encodeURIComponent(`PurchaseOrder eq '${key}'`)}&$format=json`,
+      { headers: getHeaders(), credentials: 'include' }
+    )
+    if (!res.ok) throw new Error(`${res.status}`)
+    const row = (await res.json()).d?.results?.[0]
+    const info = row ? {
+      companyCode: String(row.CompanyCode || '').trim(),
+      companyCodeName: String(row.CompanyCodeName || '').trim(),
+      supplierCode: String(row.Supplier || '').trim().replace(/^0+/, ''),
+      supplierName: String(row.SupplierFullName || row.Supplier || '').trim(),
+      supplierLocation: String(row.supplieraddress || row.SupplierAddress || '').trim(),
+    } : null
+    _poHeaderCache.set(key, info)
+    return info
+  } catch (err) {
+    console.warn('[GoodsMovement] PO header lookup notice:', key, err.message)
+    return null // failures are not cached
+  }
+}
+
 export const goodsMovementApi = {
   async listTrackings({ search = '' } = {}) {
     try {
@@ -680,6 +708,24 @@ export const goodsMovementApi = {
             if (ms.length) item.createdAtRaw = `/Date(${Math.min(...ms)})/`
           }
         }
+        // Header strip: PO header first, tracking head as fallback. DISPLAY-ONLY fields,
+          // so the raw companyCode / supplierName / supplierLocation that go to ZHTTP_SHIPMENT
+          // and the challan stay untouched.
+          const firstPo = (item.asns || [])
+            .map((a) => a.purchaseOrder || String(a.poNumber || '').split(',')[0].trim())
+            .find(Boolean)
+          const po = await getPoHeaderInfo(firstPo)
+
+          const code = po?.companyCode || item.companyCode
+          const codeName = po?.companyCodeName || ''
+          item.headerCompany = `${code}${codeName ? ` (${codeName})` : ''}`
+
+          const sName = po?.supplierName || item.supplierName
+          const sCode = po?.supplierCode || String(item.supplier || '').replace(/^0+/, '')
+          item.headerSupplier = sName
+            ? `${sName}${sCode && !sName.includes(sCode) ? ` (${sCode})` : ''}`
+            : sCode
+          item.headerLocation = po?.supplierLocation || item.supplierLocation || ''
         return item
       }
     } catch (err) {

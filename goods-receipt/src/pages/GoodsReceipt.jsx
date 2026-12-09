@@ -503,9 +503,9 @@ export default function GoodsReceipt() {
 
   return (
     <PageLayout
-      companyCode={a?.companyCode || ''}
-      supplierName={a?.supplierName || ''}
-      supplierLocation={a?.supplierLocation || ''}
+      companyCode={a?.headerCompany || ''}
+      supplierName={a?.headerSupplier || ''}
+      supplierLocation={a?.headerLocation || ''}
       headerActions={headerActions}
       onBack={a ? handleBack : undefined}
     >

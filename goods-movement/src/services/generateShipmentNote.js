@@ -101,10 +101,12 @@ export async function generateShipmentNote(tracking) {
 
   const vendorCode = String(tracking.supplier || '').trim()
   const vendorName = String(tracking.supplierName || '').trim()
-  const vendorDisplay = vendorName ? (vendorCode ? `${vendorName} (${vendorCode})` : vendorName) : vendorCode
-  // Supplier address is one text on the tracking head. Like the reference: line 1 and line 2 are the first two
-  // comma-separated parts (with their comma), the rest (city, region-PIN) stays together on line 3.
-  const addrParts = String(tracking.supplierAddress || '').split(',').map((x) => x.trim()).filter(Boolean)
+  // PO header values (set in getTracking), tracking head as fallback
+  const vendorDisplay =
+    String(tracking.headerSupplier || '').trim() ||
+    (vendorName ? (vendorCode ? `${vendorName} (${vendorCode})` : vendorName) : vendorCode)
+  const addrParts = String(tracking.headerLocation || tracking.supplierAddress || '')
+    .split(',').map((x) => x.trim()).filter(Boolean)
   const addrLines = addrParts.length <= 2
     ? addrParts.map((x, i) => (i < addrParts.length - 1 ? `${x},` : x))
     : [`${addrParts[0]},`, `${addrParts[1]},`, addrParts.slice(2).join(', ')]

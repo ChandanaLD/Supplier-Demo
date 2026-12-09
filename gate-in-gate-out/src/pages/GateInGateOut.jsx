@@ -666,9 +666,9 @@ export default function GateInGateOut() {
 
   return (
     <PageLayout
-      companyCode={t?.companyCode || ''}
-      supplierName={t?.supplierName || ''}
-      supplierLocation={t?.supplierLocation || ''}
+      companyCode={t?.headerCompany || ''}
+      supplierName={t?.headerSupplier || ''}
+      supplierLocation={t?.headerLocation || ''}
       headerActions={headerActions}
       onBack={t ? handleBack : undefined}
     >

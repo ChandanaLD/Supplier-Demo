@@ -348,6 +348,29 @@ async function odataGet(srv, path) {
   }
   return res.json()
 }
+// Company / supplier info for the page header (same source the ASN app uses)
+const _poHeaderCache = new Map()
+async function getPoHeaderInfo(po) {
+  const key = str(po)
+  if (!key) return null
+  if (_poHeaderCache.has(key)) return _poHeaderCache.get(key)
+  try {
+    const data = await odataGet(ASN_SRV, `/ZCDS_PURCHASE_HEADER?$filter=${encodeURIComponent(`PurchaseOrder eq '${q(key)}'`)}`)
+    const row = data.d?.results?.[0]
+    const info = row ? {
+      companyCode: str(row.CompanyCode),
+      companyCodeName: str(row.CompanyCodeName),
+      supplierCode: str(row.Supplier).replace(/^0+/, ''),
+      supplierName: str(row.SupplierFullName || row.Supplier),
+      supplierLocation: str(row.supplieraddress || row.SupplierAddress),
+    } : null
+    _poHeaderCache.set(key, info)
+    return info
+  } catch (err) {
+    console.warn('[GateInGateOut] PO header lookup notice:', key, err.message)
+    return null // failures are not cached
+  }
+}
 
 const csrfCache = {}
 async function fetchCsrfToken(srv, force = false) {
@@ -539,6 +562,23 @@ const api = {
     const mapped = mapTrackingHead(h, asns, links)
     mapped._rawHead = h
     mapped._rawAsnHeads = asnHeads
+
+    // Header strip: PO header first, tracking head as fallback (display-only fields)
+    const firstPo = asns.map((a) => a.purchaseOrder).find(Boolean) ||
+      str(asnItems.find((i) => str(i.Purchaseorder))?.Purchaseorder)
+    const po = await getPoHeaderInfo(firstPo)
+
+    const code = po?.companyCode || mapped.companyCode
+    const codeName = po?.companyCodeName || ''
+    mapped.headerCompany = `${code}${codeName ? ` (${codeName})` : ''}`
+
+    const sName = po?.supplierName || mapped.supplierName
+    const sCode = po?.supplierCode || str(mapped.supplier).replace(/^0+/, '')
+    mapped.headerSupplier = sName
+      ? `${sName}${sCode && !sName.includes(sCode) ? ` (${sCode})` : ''}`
+      : sCode
+    mapped.headerLocation = po?.supplierLocation || mapped.supplierLocation || ''
+
     return mapped
   },
 

@@ -433,10 +433,10 @@ export default function GoodsMovement() {
 
   return (
     <PageLayout
-      companyCode={tracking?.companyCode || ''}
-      supplierName={tracking?.supplierName || ''}
-      supplierLocation={tracking?.supplierLocation || ''}
-    >
+        companyCode={tracking?.headerCompany || ''}
+        supplierName={tracking?.headerSupplier || ''}
+        supplierLocation={tracking?.headerLocation || ''}
+      >
       <div className="bg-[#f3f6fb] flex-1 flex flex-col h-full min-h-0 overflow-hidden font-sans">
         {/* Mobile Backdrop */}
         {mobileSidebarOpen && (
