@@ -126,7 +126,7 @@ function TaxBreakdownPopup({ item, rect, onClose }) {
     }
   }, [onClose])
 
-  const tax = getTax(item)
+  const tax = getTax({ ...item, avlAsnQty: 1 })
 
   // Calculate viewport position directly above button (or below if near top)
   const spaceAbove = rect ? rect.top : 200
@@ -177,8 +177,8 @@ function TaxBreakdownPopup({ item, rect, onClose }) {
         </tbody>
       </table>
       <div className="px-3 py-2 bg-[#f8fafc] flex justify-between items-center text-[11px] text-[#475569]">
-        <span>Total Tax: <strong className="text-[#0f172a]">₹{tax.totalTax.toFixed(2)}</strong></span>
-        <span>Item Total: <strong className="text-[#0a6ed1]">₹{tax.itemTotal.toFixed(2)}</strong></span>
+        <span>Tax / Unit: <strong className="text-[#0f172a]">₹{tax.totalTax.toFixed(2)}</strong></span>
+        <span>Unit Total: <strong className="text-[#0a6ed1]">₹{tax.itemTotal.toFixed(2)}</strong></span>
       </div>
     </div>,
     document.body
@@ -467,7 +467,7 @@ export default function CreateASN() {
     return sum.toFixed(2)
   }, [selectedItems])
 
-  // Auto-populate Invoice Amount = total invoice value + all taxes (CGST + SGST + IGST) of the selected items
+  // Used by the auto-populated Invoice Amount (full qty) and the Tax Breakdown popup (qty = 1).
   useEffect(() => {
     if (selectedItems.length > 0) {
       const totalWithTax = selectedItems.reduce((acc, it) => acc + getTax(it).itemTotal, 0)
@@ -984,7 +984,7 @@ export default function CreateASN() {
                       <th className="py-3 px-4">Packing Material Type</th>
                       <th className="py-3 px-3">Packing Material Qty</th>
                       <th className="py-3 px-3">SPQ</th>
-                      <th className="py-3 px-4">PDIR No.</th>
+                      {/* <th className="py-3 px-4">PDIR No.</th> */}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#f3f4f6]">
@@ -1171,7 +1171,7 @@ export default function CreateASN() {
                             </td>
 
                             {/* PDIR No. */}
-                            <td className="py-3 px-4">
+                            {/* <td className="py-3 px-4">
                               <select
                                 value={item.pdirNo ?? ''}
                                 onChange={(e) => updateItem(item.rowId, 'pdirNo', e.target.value)}
@@ -1184,7 +1184,7 @@ export default function CreateASN() {
                                   </option>
                                 ))}
                               </select>
-                            </td>
+                            </td> */}
                           </tr>
                         )
                       })

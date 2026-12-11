@@ -713,6 +713,14 @@ const visibleAsns = useMemo(() => {
     } catch (err) {
       console.error(err)
       setCancelError(err.message || 'Failed to cancel ASN')
+      if (err.tagged) {
+        try {
+          const data = await asnApi.listAsns({ search: searchQuery })
+          setAsns(data)
+          const updated = await asnApi.getAsn(asn.id)
+          if (updated) setAsn(updated)
+        } catch { /* keep the error shown */ }
+      }
     } finally {
       setCancelLoading(false)
     }
@@ -1211,7 +1219,7 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
                             )}
                           </button>
 
-                          {asns.find(a => a.id === asn.id)?.status?.toLowerCase() === 'confirmed' && (
+                          {String(asn.status || '').toLowerCase() === 'confirmed' && (
                             <button onClick={handleCancelClick}
                               className="flex items-center gap-1.5 px-3 h-9 text-[13px] font-semibold text-[#cc1c14] bg-white border border-[#cc1c14] rounded-lg hover:bg-[#fce8e6] transition-all cursor-pointer">
                               Cancel ASN
@@ -1227,16 +1235,29 @@ const currentLocation = targetDoc?.vendorAddress || targetDoc?.supplierLocation 
                         <h2 className="text-[24px] sm:text-[28px] font-extrabold text-[#0f2d59] tracking-tight min-h-[36px]">
                           {asn.displayTitle || asn.asnNum || ''}
                         </h2>
-                        {/* <div className="text-[14px] text-[#6a6d70] font-medium mt-1">
-                          Plant: {asn.plantName || asn.plant || ''}
-                        </div> */}
+                        
                         <div className="text-[14px] text-[#6a6d70] font-medium mt-1">
                         Plant: {asn.plantName || asn.plant || ''}
                           </div>
 
-                          {asn.date && (
+                         {asn.date && (
                             <div className="text-[13px] text-[#6a6d70] font-medium mt-1">
                               Date: {asn.date}
+                            </div>
+                          )}
+
+                          {/* NEW: status badge + tagged tracking link */}
+                          {asn.status && (
+                            <div className="mt-2 flex items-center gap-2 flex-wrap">
+                              <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${getStatusBadgeClass(asn.status)}`}>
+                                {asn.status}
+                              </span>
+                              {asn.taggedTracking && (
+                                <a href={getGoodsMovementUrl(asn.taggedTracking.trackingNo, asn.taggedTracking.year)}
+                                  className="text-[12.5px] font-semibold text-[#0a6ed1] hover:underline">
+                                  Tagged to tracking {asn.taggedTracking.trackingNo}{asn.taggedTracking.year ? `/${asn.taggedTracking.year}` : ''}
+                                </a>
+                              )}
                             </div>
                           )}
                       </div>

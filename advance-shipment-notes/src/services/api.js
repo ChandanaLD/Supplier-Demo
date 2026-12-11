@@ -44,6 +44,54 @@ const str = (v) => String(v ?? '').trim()
 const stripZeros = (v) => str(v).replace(/^0+/, '')
 export const sameAsn = (a, b) => !!str(a) && stripZeros(a) === stripZeros(b)
 
+const isX = (v) => str(v).toUpperCase() === 'X'
+
+// All active ASN -> tracking links: Map(ASN number without zeros -> { trackingNo, year })
+// A link counts only when its ZP_TRACKING_ASN row is not cancelled AND its tracking head is not Cancelled.
+async function getActiveTrackingLinks() {
+  try {
+    const [linkJson, headJson] = await Promise.all([
+      odataGet('/ZP_TRACKING_ASN?$format=json', TRACKING_BASE),
+      odataGet('/ZP_TRACKING_HEAD?$format=json', TRACKING_BASE),
+    ])
+    const heads = new Map()
+    for (const h of headJson.d?.results || []) heads.set(stripZeros(h.TrackingId), h)
+
+    const map = new Map()
+    for (const l of linkJson.d?.results || []) {
+      if (isX(l.Iscancelled)) continue
+      const key = stripZeros(l.AsnNo)
+      if (!key) continue
+      const h = heads.get(stripZeros(l.TrackingId))
+      if (!h || /cancel/i.test(str(h.Status))) continue
+      map.set(key, { trackingNo: str(l.TrackingId), year: str(h.Trackingyear) })
+    }
+    return map
+  } catch (err) {
+    console.warn('[ASN] Could not read tracking links, nothing shown as Tagged:', err.message)
+    return new Map()
+  }
+}
+
+// Same check for ONE ASN (detail, deep link, cancel guard). Returns { trackingNo, year } or null.
+// Throws when the tracking service can't be read.
+async function getActiveLinkForAsn(asnNum) {
+  const alt = stripZeros(asnNum)
+  if (!alt) return null
+  const f = alt !== str(asnNum) ? `AsnNo eq '${asnNum}' or AsnNo eq '${alt}'` : `AsnNo eq '${asnNum}'`
+  const lj = await odataGet(`/ZP_TRACKING_ASN?$filter=${encodeURIComponent(f)}&$format=json`, TRACKING_BASE)
+  const rows = (lj.d?.results || []).filter((r) => sameAsn(r.AsnNo, asnNum) && !isX(r.Iscancelled))
+  for (const r of rows) {
+    const tid = str(r.TrackingId)
+    const hj = await odataGet(
+      `/ZP_TRACKING_HEAD?$filter=${encodeURIComponent(`TrackingId eq '${tid}'`)}&$format=json`, TRACKING_BASE)
+    const h = (hj.d?.results || [])[0]
+    if (!h || /cancel/i.test(str(h.Status))) continue
+    return { trackingNo: tid, year: str(h.Trackingyear) }
+  }
+  return null
+}
+
 // Escapes a value for an OData key predicate: Key='value' (same helper as the Create ASN post service)
 const keyVal = (v) => encodeURIComponent(String(v ?? '').replace(/'/g, "''"))
 
@@ -166,7 +214,7 @@ function splitSapTimestamp(v) {
   }
 }
 
-function deriveStatus(d) {
+function deriveStatus(d, link) {
   if (
     str(d.Iscancel).toUpperCase() === 'X' ||
     d.Cancel === true ||
@@ -176,9 +224,9 @@ function deriveStatus(d) {
   }
 
   // Saved as draft from Create ASN (Isdraft = 'X') and not yet confirmed (Issaved empty)
-  if (isDraftRow(d)) {
-    return { status: 'Draft ASN', color: 'red' }
-  }
+  if (isDraftRow(d)) { return { status: 'Draft ASN', color: 'red' } }
+
+  if (link) return { status: 'Tagged', color: 'orange' }
 
   if (str(d.Status)) {
     const s = str(d.Status)
@@ -199,8 +247,8 @@ function isDraftRow(d) {
 /**
  * Maps a row from ZP_PUR_ASN_HEAD to the app's internal header model
  */
-function mapHeader(d, idx = 0) {
-  const { status, color } = deriveStatus(d)
+function mapHeader(d, idx = 0, link = null) {
+  const { status, color } = deriveStatus(d, link)
   const rawAsn = str(d.Asnnumber || d.Asn_Num || d.Asn_No || d.ASN)
   const poNo = str(d.Purchaseorder || d.Order_num || d.Po_No || d.PO)
   const invNo = str(d.Invoice || d.Invoice_Num || d.Invoice_No)
@@ -254,6 +302,7 @@ function mapHeader(d, idx = 0) {
     date: invDate,
     status,
     statusColor: color,
+    taggedTracking: link || null,
     isDraft: isDraftRow(d),
     invoiceDateIso: sapDateToIso(d.Invoicedate || d.Invoice_Date),
     vendor: resolvedVendor,
@@ -549,6 +598,8 @@ async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
       trackingId = pick(link, ['TrackingId', 'TrackingNo', 'Trackingid'])
     }
     if (!trackingId) return null
+    const rows = (linkJson.d?.results || []).filter((r) => sameAsn(r.AsnNo, asnNum))
+    link = rows.find((r) => !isX(r.Iscancelled)) || rows[0] || null
 
     // TrackingId is a 10-char zero-padded key ('0000000047')
     if (/^\d+$/.test(trackingId)) trackingId = trackingId.padStart(10, '0')
@@ -603,7 +654,10 @@ export const asnApi = {
   async listAsns({ search = '', plants = [] } = {}) {
     let rows = []
 
-    const json = await odataGet('/ZP_PUR_ASN_HEAD?$format=json')
+    const [json, links] = await Promise.all([
+      odataGet('/ZP_PUR_ASN_HEAD?$format=json'),
+      getActiveTrackingLinks(),
+    ])
     const results = json.d?.results || []
     if (Array.isArray(results) && results.length > 0) {
       const seenIds = new Set()
@@ -614,7 +668,7 @@ export const asnApi = {
         } else {
           seenIds.add(rawId)
         }
-        return mapHeader(r, idx)
+        return mapHeader(r, idx, links.get(stripZeros(rawId)))
       })
     }
 
@@ -721,7 +775,11 @@ export const asnApi = {
         if (headResults.length > 0) {
           const wantInv = str(headerObj?.rawKeys?.invoice ?? headerObj?.invoice)
           const row = headResults.find((x) => str(x.Invoice) === wantInv) || headResults[0]
-          const fresh = mapHeader(row)
+          const link = await getActiveLinkForAsn(rawAsnNum).catch((err) => {
+            console.warn('[ASN] Tracking link check failed:', err.message)
+            return null
+          })
+          const fresh = mapHeader(row, 0, link)
           headerObj = { ...headerObj, ...fresh, id }
         }
 
@@ -810,7 +868,7 @@ export const asnApi = {
         // Shipment tab data comes from the tracking service (ZP_TRACKING_HEAD)
     const shipment = await getShipmentForAsn(
       headerObj.asnNum || rawAsnNum,
-      headerObj.shipment?.trackingNo
+      headerObj.taggedTracking?.trackingNo || headerObj.shipment?.trackingNo
     )
     if (shipment) {
       headerObj.shipment = { ...headerObj.shipment, ...shipment }
@@ -882,6 +940,18 @@ export const asnApi = {
       throw new Error('Missing ASN key fields. Cannot cancel this ASN.')
     }
 
+    // Stale UI protection: re-check at cancel time
+    const link = await getActiveLinkForAsn(r.asnNum)   // throws if the tracking service can't be read
+    if (link) {
+      asn.status = 'Tagged'; asn.statusColor = 'orange'
+      asn.taggedTracking = link
+      _cachedAsns.set(id, asn)
+      const e = new Error(
+        `ASN ${asn.displayTitle || r.asnNum} is tagged to tracking ${link.trackingNo}${link.year ? '/' + link.year : ''}. Cancel the tracking in Goods Movement first.`
+      )
+      e.tagged = true
+      throw e
+    }
     const csrfToken = await fetchCsrfToken()
 
     // 1. Cancel ASN Header in ZP_PUR_ASN_HEAD (same key + PATCH as the Create ASN Issaved update)
