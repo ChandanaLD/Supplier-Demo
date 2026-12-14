@@ -607,7 +607,7 @@ async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
       const linkJson = await odataGet(
         `/ZP_TRACKING_ASN?$filter=${encodeURIComponent(f)}&$format=json`, TRACKING_BASE)
       const rows = (linkJson.d?.results || []).filter((r) => sameAsn(r.AsnNo, asnNum))
-      link = rows.find((r) => !isX(r.Iscancelled)) || rows[0] || null
+      link = rows.find((r) => !isX(r.Iscancelled)) || null
       trackingId = pick(link, ['TrackingId', 'TrackingNo', 'Trackingid'])
     }
     if (!trackingId) return null
@@ -619,7 +619,7 @@ async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
       `/ZP_TRACKING_HEAD?$filter=${encodeURIComponent(`TrackingId eq '${trackingId}'`)}&$format=json`,
       TRACKING_BASE)
     const t = (headJson.d?.results || [])[0]
-    if (!t) return null
+    if (!t || /cancel/i.test(str(t.Status))) return null
 
     // Creation date/time: ZP_TRACKING_HEAD-CreatedAt (sent by Goods Movement on create). Trackings
     // created before that have it null, so fall back to this ASN's ZP_TRACKING_ASN-CreatedAt.

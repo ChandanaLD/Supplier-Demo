@@ -787,65 +787,30 @@ export const goodsMovementApi = {
   async cancelTracking(trackingId, asns = []) {
     const rawTrackNo = trackingId.split('/')[0].trim().slice(0, 10)
     try {
-      const token = await fetchCsrfToken()
+      const paths = await rowPathsOfTracking(rawTrackNo)
+
       // 1. Update Status on ZP_TRACKING_HEAD
-      await fetch(`${SRV}/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`, {
-        method: 'PATCH',
-        headers: {
-          ...getHeaders(),
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': token,
-        },
-        credentials: 'include',
-        body: JSON.stringify({
+      await odataMerge(
+        paths.head || `/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`,
+        {
           Status: 'Cancelled',
           CancelledBy: authConfig.loginId || '',
-        }),
-      }).catch(async () => {
-        return fetch(`${SRV}/ZP_TRACKING_HEAD('${encodeURIComponent(rawTrackNo)}')`, {
-          method: 'MERGE',
-          headers: {
-            ...getHeaders(),
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': token,
-          },
-          credentials: 'include',
-          body: JSON.stringify({
-            Status: 'Cancelled',
-            CancelledBy: authConfig.loginId || '',
-          }),
-        })
-      })
+        }
+      )
 
-      // 2. Update each linked ASN with Iscancelled = 'X'
-      for (const asn of asns) {
-        const rawAsnId = asn.asnId || asn.AsnNo || asn.asn_no || asn
-        const cleanAsn = formatAsnForSap(rawAsnId)
-        await fetch(`${SRV}/ZP_TRACKING_ASN(TrackingId='${encodeURIComponent(rawTrackNo)}',AsnNo='${encodeURIComponent(cleanAsn)}')`, {
-          method: 'PATCH',
-          headers: {
-            ...getHeaders(),
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': token,
-          },
-          credentials: 'include',
-          body: JSON.stringify({
-            Iscancelled: 'X',
-          }),
-        }).catch(async () => {
-          return fetch(`${SRV}/ZP_TRACKING_ASN(TrackingId='${encodeURIComponent(rawTrackNo)}',AsnNo='${encodeURIComponent(cleanAsn)}')`, {
-            method: 'MERGE',
-            headers: {
-              ...getHeaders(),
-              'Content-Type': 'application/json',
-              'X-CSRF-Token': token,
-            },
-            credentials: 'include',
-            body: JSON.stringify({
-              Iscancelled: 'X',
-            }),
+      // 2. Update each linked ASN with Iscancelled = 'X' using exact __metadata.uri path (3-part key)
+      const asnTargets = asns.length > 0
+        ? asns.map((asn) => {
+            const cleanAsn = formatAsnForSap(asn.asnId || asn.AsnNo || asn.asn_no || asn)
+            return (
+              paths.asn.get(normAsn(cleanAsn)) ||
+              `/ZP_TRACKING_ASN(TrackingId='${encodeURIComponent(rawTrackNo)}',Trackingyear='',AsnNo='${encodeURIComponent(cleanAsn)}')`
+            )
           })
-        }).catch((e) => console.warn('Cancel ASN warning:', e))
+        : [...paths.asn.values()]
+
+      for (const asnPath of asnTargets) {
+        await odataMerge(asnPath, { Iscancelled: 'X' })
       }
 
       return { success: true, message: `Tracking ${rawTrackNo} cancelled successfully` }
