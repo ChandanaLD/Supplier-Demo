@@ -60,6 +60,10 @@ export default function EditAsn() {
     setInvoiceDate(data.invoiceDateIso || '')
     setQtys(Object.fromEntries((data.items || []).map((it) => [it.itemNo, String(it.asnAvlQty)])))
     setNewFiles([])
+    const cost = Number(data.unplannedCost) || 0
+    setUnplannedCost(cost ? String(cost) : '')
+    // Leave auto-filled text blank so it follows a changed cost
+    setUnplannedCostText(data.unplannedCostText === cost.toFixed(2) ? '' : data.unplannedCostText || '')
   }
 
   useEffect(() => {
@@ -117,6 +121,8 @@ export default function EditAsn() {
         asn,
         invoiceNumber: invoiceNumber.trim(),
         invoiceDate,
+        unplannedCost: UnplannedCost,
+        unplannedCostText: UnplannedCostText,
         items: items.map((it) => ({ itemNo: it.itemNo, avlAsnQty: parseFloat(qtys[it.itemNo]) || 0 })),
       })
       for (const file of newFiles) {
@@ -247,7 +253,7 @@ export default function EditAsn() {
               <div className="bg-white border border-[#e5e7eb] rounded-xl p-4 sm:p-5 shadow-sm space-y-3">
                 <div>
                   <label className={LABEL_CLS}>Un-Planned Cost:</label>
-                  <input type="text" value={UnplannedCost} onChange={(e) => setUnplannedCost(e.target.value)} className={INPUT_CLS} />
+                  <input type="number" min="0" step="0.01" value={UnplannedCost} onChange={(e) => setUnplannedCost(e.target.value)} className={INPUT_CLS} />
                 </div>
                 <div>
                   <label className={LABEL_CLS}>Un-planned Cost Text:</label>

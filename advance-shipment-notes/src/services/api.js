@@ -46,6 +46,14 @@ export const sameAsn = (a, b) => !!str(a) && stripZeros(a) === stripZeros(b)
 
 const isX = (v) => str(v).toUpperCase() === 'X'
 
+const unplannedFields = (cost, text) => {
+  const amount = (Number(cost) || 0).toFixed(2)
+  return {
+    Unplannedcost: amount,
+    // Unplannedcosttext: str(text) || (Number(cost) ? amount : ''),
+  }
+}
+
 // All active ASN -> tracking links: Map(ASN number without zeros -> { trackingNo, year })
 // A link counts only when its ZP_TRACKING_ASN row is not cancelled AND its tracking head is not Cancelled.
 async function getActiveTrackingLinks() {
@@ -294,6 +302,8 @@ function mapHeader(d, idx = 0, link = null) {
     purchaseOrder: poNo,
     amount: invAmount,
     invoiceValue: invValue,
+    unplannedCost: num(d.Unplannedcost),
+    // unplannedCostText: str(d.Unplannedcosttext),
     currency: str(d.currency) || 'INR',
     baseDocument: baseDoc,
     plant: plant,
@@ -536,7 +546,7 @@ const fmtQty = (n) => String(Number(Math.max(0, n).toFixed(3)))
  * the new key and removes the old one.
  * confirm = true also turns the draft into a saved ASN (Isdraft '', Issaved 'X'), like a normal Save.
  */
-async function writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, invoiceValue, confirm }) {
+async function writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, invoiceValue, unplannedCost, confirm }) {
   const r = rawKeysOf(asn)
   const missing = [
     ['companyCode', r.companyCode], ['supplierCode', r.supplierCode], ['asnNum', r.asnNum],
@@ -545,9 +555,11 @@ async function writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, 
 
   const csrfToken = await fetchCsrfToken()
   const newInvoice = str(invoiceNumber) || r.invoice
-  const fields = {
+    const fields = {
     Invoiceamount: Number(invoiceAmount).toFixed(2),
     Invoicevalue: Number(invoiceValue).toFixed(2),
+    // ...unplannedFields(unplannedCost, unplannedCostText),
+    ...unplannedFields(unplannedCost),
   }
   const odataDate = toODataDate(invoiceDate)
   if (odataDate) fields.Invoicedate = odataDate
@@ -888,11 +900,13 @@ export const asnApi = {
     const cgst = sum('cgst')
     const sgstUtgst = sum('sgstUtgst')
 
+        const unPlannedCost = Number(headerObj.unplannedCost) || 0
+
     headerObj.taxSummary = {
       taxableValue: baseTotal,
       igst, cgst, sgstUtgst,
-      unPlannedCost: 0,
-      totalAmount: baseTotal + igst + cgst + sgstUtgst,
+      unPlannedCost,
+      totalAmount: baseTotal + igst + cgst + sgstUtgst + unPlannedCost,
     }
 
     return headerObj
@@ -1012,7 +1026,7 @@ export const asnApi = {
    * only rows whose quantity changed are written. Quantity-dependent fields are recalculated
    * from the values already stored on the item (same fields the Create ASN save writes).
    */
-  async updateDraft({ asn, invoiceNumber, invoiceDate, items }) {
+    async updateDraft({ asn, invoiceNumber, invoiceDate, items, unplannedCost }) {
     const csrfToken = await fetchCsrfToken()
     let invoiceValue = 0
     let invoiceAmount = 0
@@ -1039,7 +1053,7 @@ export const asnApi = {
       }
     }
 
-    await writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, invoiceValue, confirm: false })
+    await writeDraftHead({ asn, invoiceNumber, invoiceDate, invoiceAmount, invoiceValue, unplannedCost, confirm: false })
     _cachedAsns.delete(asn.id)
     return { success: true }
   },
@@ -1052,6 +1066,8 @@ export const asnApi = {
       invoiceDate,
       invoiceAmount: asn.amount,
       invoiceValue: asn.invoiceValue || asn.amount,
+      unplannedCost: asn.unplannedCost,
+      // unplannedCostText: asn.unplannedCostText,
       confirm: true,
     })
     _cachedAsns.delete(asn.id)

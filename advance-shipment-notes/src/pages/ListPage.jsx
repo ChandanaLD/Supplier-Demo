@@ -949,7 +949,7 @@ onClearFilters: () => {
               </div>
               <div className="flex items-center justify-between px-5 py-2.5 text-[13.5px]">
                 <span className="text-[#6a6d70]">Un-Planned Cost:</span>
-                <span className="text-[#32363a] font-bold">0.00</span>
+                <span className="text-[#32363a] font-bold">{Number(asn.taxSummary?.unPlannedCost || 0).toFixed(2)}</span>
               </div>
             </div>
             <div className="flex items-center justify-between px-5 py-3.5 bg-gradient-to-r from-[#0f2d59] to-[#0a6ed1] text-white">
