@@ -594,12 +594,11 @@ async function getShipmentForAsn(asnNum, hintTrackingNo = '') {
         : `AsnNo eq '${asnNum}'`
       const linkJson = await odataGet(
         `/ZP_TRACKING_ASN?$filter=${encodeURIComponent(f)}&$format=json`, TRACKING_BASE)
-      link = (linkJson.d?.results || [])[0] || null
+      const rows = (linkJson.d?.results || []).filter((r) => sameAsn(r.AsnNo, asnNum))
+      link = rows.find((r) => !isX(r.Iscancelled)) || rows[0] || null
       trackingId = pick(link, ['TrackingId', 'TrackingNo', 'Trackingid'])
     }
     if (!trackingId) return null
-    const rows = (linkJson.d?.results || []).filter((r) => sameAsn(r.AsnNo, asnNum))
-    link = rows.find((r) => !isX(r.Iscancelled)) || rows[0] || null
 
     // TrackingId is a 10-char zero-padded key ('0000000047')
     if (/^\d+$/.test(trackingId)) trackingId = trackingId.padStart(10, '0')
