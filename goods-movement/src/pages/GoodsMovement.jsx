@@ -1005,8 +1005,8 @@ export default function GoodsMovement() {
                               <td className="py-3.5 px-4 text-[#334155]">{asn.storageLocation || '—'}</td>
                               <td className="py-3.5 px-4 text-[#334155] font-medium">{asn.invoiceNumber || '—'}</td>
                               <td className="py-3.5 px-4 text-[#334155]">
-                                {asn.invoiceAmount !== undefined && asn.invoiceAmount !== null && String(asn.invoiceAmount).trim() !== ''
-                                  ? (isNaN(Number(asn.invoiceAmount)) ? asn.invoiceAmount : Number(asn.invoiceAmount).toFixed(2))
+                                {asn.invoiceValue !== undefined && asn.invoiceValue !== null && String(asn.invoiceValue).trim() !== ''
+                                  ? (isNaN(Number(asn.invoiceValue)) ? asn.invoiceValue : Number(asn.invoiceValue).toFixed(2))
                                   : '—'}
                               </td>
                               <td className="py-3.5 px-4 text-[#334155]">{asn.invoiceDate || '—'}</td>

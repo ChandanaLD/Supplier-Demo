@@ -42,7 +42,8 @@ export const toSapDate = (v) => {
 export const fromSapDate = (sapDate) => {
   if (!sapDate || sapDate === '00000000') return ''
   if (typeof sapDate === 'string' && sapDate.includes('/Date(')) {
-    const ms = parseInt(sapDate.replace(/[^0-9]/g, ''), 10)
+    const m = /\/Date\((-?\d+)/.exec(sapDate)
+    const ms = m ? parseInt(m[1], 10) : NaN
     if (!isNaN(ms)) {
       const dt = new Date(ms)
       return dt.toISOString().slice(0, 10)
@@ -58,7 +59,8 @@ export const fromSapDate = (sapDate) => {
 export const fromSapDateDisplay = (sapDate) => {
   if (!sapDate || sapDate === '00000000') return ''
   if (typeof sapDate === 'string' && sapDate.includes('/Date(')) {
-    const ms = parseInt(sapDate.replace(/[^0-9]/g, ''), 10)
+    const m = /\/Date\((-?\d+)/.exec(sapDate)
+    const ms = m ? parseInt(m[1], 10) : NaN
     if (!isNaN(ms)) {
       const dt = new Date(ms)
       return dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
@@ -81,7 +83,8 @@ export const getTrackTimestamp = (t) => {
   if (typeof raw === 'number') return raw
   if (typeof raw === 'string') {
     if (raw.includes('/Date(')) {
-      const ms = parseInt(raw.replace(/[^0-9]/g, ''), 10)
+      const m = /\/Date\((-?\d+)/.exec(raw)
+      const ms = m ? parseInt(m[1], 10) : NaN
       if (!isNaN(ms)) return ms
     }
     const clean = raw.replace(/-/g, '').trim()
