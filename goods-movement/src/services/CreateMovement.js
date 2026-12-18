@@ -148,7 +148,38 @@ function sortAsnsDesc(list) {
     return asnB.localeCompare(asnA, undefined, { numeric: true, sensitivity: 'base' })
   })
 }
+// Supplier of an ASN from the PO header (same source as the page header)
+async function getSupplierInfo(asn) {
+  const get = async (entity, filter) => {
+    const res = await fetch(
+      `${ASN_ODATA_SRV}/${entity}?$filter=${encodeURIComponent(filter)}&$format=json`,
+      { headers: getHeaders(), credentials: 'include' }
+    )
+    if (!res.ok) throw new Error(`${entity} ${res.status}`)
+    return (await res.json()).d?.results || []
+  }
 
+  try {
+    let po = String(asn.purchaseOrder || '').split(',')[0].trim()
+    // ASN head has no PO: take it from the ASN items
+    if (!po && asn.asnId) {
+      const items = await get('ZP_PUR_ASN_ITEM', `Asnnumber eq '${asn.asnId}'`)
+      po = String(items.find((i) => String(i.Purchaseorder || '').trim())?.Purchaseorder || '').trim()
+    }
+    if (!po) return null
+
+    const [row] = await get('ZCDS_PURCHASE_HEADER', `PurchaseOrder eq '${po}'`)
+    if (!row) return null
+    return {
+      code: String(row.Supplier || '').trim().replace(/^0+/, ''),
+      name: String(row.SupplierFullName || '').trim(),
+      location: String(row.supplieraddress || row.SupplierAddress || '').trim(),
+    }
+  } catch (err) {
+    console.warn('[CreateMovement] Supplier lookup failed:', err.message)
+    return null
+  }
+}
 export const createMovementApi = {
   /**
    * ASN F4: reads only ZCDS_ACTIVE_ASN (ZSB_TRACKING). Per Nidhi (8 Dec) it returns only saved,
@@ -376,11 +407,17 @@ export const createMovementApi = {
     const year = String(new Date().getFullYear())
     // One creation timestamp for the HTTP call, ZP_TRACKING_HEAD and ZP_TRACKING_ASN
     const createdMs = Date.now()
+    const info = await getSupplierInfo(form.asnNums?.[0] || {})
+    const enrichedForm = {
+      ...form,
+      supplierName: info?.name || form.supplierName || '',
+      supplierLocation: info?.location || form.supplierLocation || '',
+    }
 
     // 1. Call HTTP service
     let httpResult
     try {
-      httpResult = await this.postCreateMovementHttp(form, createdMs)
+      httpResult = await this.postCreateMovementHttp(enrichedForm, createdMs)
     } catch (httpErr) {
       console.error('[CreateMovement] HTTP service error:', httpErr)
       throw new Error(`Tracking number generation failed: ${httpErr.message}`)
@@ -393,9 +430,9 @@ export const createMovementApi = {
 
     const primaryAsn = form.asnNums?.[0] || {}
     const companyCode = form.companyCode || primaryAsn.companyCode || '1810'
-    const supplierCode = String(primaryAsn.supplierCode || form.supplierCode || '').trim()
-    const supplierName = form.supplierName || primaryAsn.supplierName || ''
-    const supplierLocation = form.supplierLocation || primaryAsn.supplierLocation || ''
+    const supplierCode = String(primaryAsn.supplierCode || form.supplierCode || info?.code || '').trim()
+    const supplierName = enrichedForm.supplierName || primaryAsn.supplierName || ''
+    const supplierLocation = enrichedForm.supplierLocation || primaryAsn.supplierLocation || ''
 
     // 2. Persist to OData ZP_TRACKING_HEAD and ZP_TRACKING_ASN
     const saveErrors = []

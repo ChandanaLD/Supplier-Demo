@@ -10,6 +10,7 @@
 //                   GET  ZSB_PURCAHSE / ZP_PUR_ASN_HEAD?$filter=Asnnumber eq 'A' or …
 //                   GET  ZSB_PURCAHSE / ZP_PUR_ASN_ITEM?$filter=Asnnumber eq 'A' or …
 //   F4              GET  ZSB_TRACKING / ZP_TRACKING_HEAD (shipped, not cancelled, no Gate Out)
+//                   GET  ZSB_PURCAHSE / ZCDS_PURCHASE_HEADER?$filter=Supplier eq 'S' (supplier name)
 //   Gate Reporting  MERGE ZP_TRACKING_HEAD('N')  { Gatereporting: 'X', Status: 'Gate Reported' }
 //   Gate In         POST ZHTTP_GATEIN { head, asn[] } → gate entry no. + material document no./year
 //                   MERGE ZP_TRACKING_HEAD('N')  { Gateentry: 'X', Status: 'Reached Plant',
@@ -372,6 +373,30 @@ async function getPoHeaderInfo(po) {
   }
 }
 
+// "Name (code)": used by both the page header and the F4 list
+const formatSupplier = (name, code) =>
+  name ? `${name}${code && !name.includes(code) ? ` (${code})` : ''}` : code
+
+// Supplier full name by supplier code (for the F4 list)
+const _supplierNameCache = new Map()
+async function getSupplierFullName(code) {
+  if (!code) return ''
+  if (_supplierNameCache.has(code)) return _supplierNameCache.get(code)
+  try {
+    // Try the code both with and without leading zeros
+    const ids = [...new Set([code, /^\d+$/.test(code) ? code.padStart(10, '0') : code])]
+    const filter = ids.map((id) => `Supplier eq '${q(id)}'`).join(' or ')
+    const data = await odataGet(ASN_SRV, `/ZCDS_PURCHASE_HEADER?$top=1&$filter=${encodeURIComponent(filter)}`)
+    const row = (data.d?.results || []).find((r) => sameNo(r.Supplier, code))
+    const name = str(row?.SupplierFullName)
+    _supplierNameCache.set(code, name)
+    return name
+  } catch (err) {
+    console.warn('[GateInGateOut] Supplier name lookup notice:', code, err.message)
+    return '' // failures are not cached
+  }
+}
+
 const csrfCache = {}
 async function fetchCsrfToken(srv, force = false) {
   if (csrfCache[srv] && !force) return csrfCache[srv]
@@ -574,9 +599,7 @@ const api = {
 
     const sName = po?.supplierName || mapped.supplierName
     const sCode = po?.supplierCode || str(mapped.supplier).replace(/^0+/, '')
-    mapped.headerSupplier = sName
-      ? `${sName}${sCode && !sName.includes(sCode) ? ` (${sCode})` : ''}`
-      : sCode
+    mapped.headerSupplier = formatSupplier(sName, sCode)
     mapped.headerLocation = po?.supplierLocation || mapped.supplierLocation || ''
 
     return mapped
@@ -585,17 +608,25 @@ const api = {
   /** F4 list: trackings the gate can work on (not yet shipped / cancelled / gated out are left out). */
   async searchTrackings() {
     const filter = "Status ne 'Yet to Ship' and Status ne 'Cancelled' and Gateout ne 'X'"
-    const select = 'TrackingId,Trackingyear,SupplierName,VehicleRegNo,Status,IBDnumber,Gateout'
+    const select = 'TrackingId,Trackingyear,Supplier,SupplierName,VehicleRegNo,Status,IBDnumber,Gateout'
     const data = await odataGet(TRACKING_SRV,
       `/ZP_TRACKING_HEAD?$select=${select}&$filter=${encodeURIComponent(filter)}`)
     // Same conditions again in JS, in case a filter on a new field is ignored by the DPC
-    return (data.d?.results || [])
+    const rows = (data.d?.results || [])
       .filter((r) => !isFlag(r.Gateout) && !/yet to ship|cancel/i.test(str(r.Status)))
+
+    const codeOf = (r) => str(r.Supplier).replace(/^0+/, '')
+    // One lookup per unique supplier, not per row
+    const names = new Map(await Promise.all(
+      [...new Set(rows.map(codeOf))].map(async (c) => [c, await getSupplierFullName(c)])
+    ))
+
+    return rows
       .map((r) => ({
         id: str(r.Trackingyear) ? `${str(r.TrackingId)}/${str(r.Trackingyear)}` : str(r.TrackingId),
         trackingNo: str(r.TrackingId),
         vehicle: str(r.VehicleRegNo),
-        supplierName: str(r.SupplierName),
+        supplierName: formatSupplier(names.get(codeOf(r)) || str(r.SupplierName), codeOf(r)),
         ibd: str(r.IBDnumber),
         status: str(r.Status),
       }))
